@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth/session";
 
-const PUBLIC_PATHS = ["/api/auth/login", "/api/auth/logout", "/api/auth/me", "/api/health"];
+const PUBLIC_PATHS = ["/api/auth/login", "/api/auth/logout", "/api/auth/me", "/api/health", "/icon.svg"];
 
 function getSafeNextPath(nextParam: string | null): string {
   if (!nextParam || !nextParam.startsWith("/") || nextParam.startsWith("//")) {
@@ -45,5 +45,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|apple-icon).*)"],
 };
