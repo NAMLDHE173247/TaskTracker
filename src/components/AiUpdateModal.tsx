@@ -1,0 +1,501 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  Bot,
+  Check,
+  CheckCircle2,
+  Copy,
+  Sparkles,
+  X,
+} from "lucide-react";
+
+interface PreviewItem {
+  matched: boolean;
+  taskId?: string;
+  taskTitle: string;
+  error?: string;
+  currentStatus?: string;
+  nextStatus?: string;
+  statusFound?: boolean;
+  masteryBefore?: number;
+  masteryAfter?: number;
+  masteryCheck?: {
+    eligible: boolean;
+    warning: string | null;
+  } | null;
+  nextReviewBefore?: string | null;
+  nextReviewAfter?: string | null;
+  matchedCheckChanges?: Array<{
+    title: string;
+    isCompleted: boolean;
+    found: boolean;
+  }>;
+  newChecklistItems?: string[];
+  results?: string;
+  activities?: string;
+  mistakes?: string;
+  customError?: string | null;
+  rawUpdate: Record<string, unknown>;
+}
+
+interface PreviewResponse {
+  session: {
+    title: string;
+    sessionDate: string;
+    summary?: string;
+  };
+  items: PreviewItem[];
+  payload: {
+    session?: Record<string, unknown>;
+    updates: Array<Record<string, unknown>>;
+  };
+}
+
+export function AiUpdateModal({
+  listId,
+  taskId,
+  onClose,
+  onApplied,
+}: {
+  listId: string;
+  taskId?: string;
+  onClose: () => void;
+  onApplied: () => void;
+}) {
+  const [step, setStep] = useState<"prompt" | "preview" | "done">("prompt");
+  const [promptText, setPromptText] = useState("");
+  const [showPrompt, setShowPrompt] = useState(false);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [copiedFull, setCopiedFull] = useState(false);
+  const [rawJson, setRawJson] = useState("");
+  const [preview, setPreview] = useState<PreviewResponse | null>(null);
+  const [overrides, setOverrides] = useState<
+    Record<string, { confirm: boolean; reason: string }>
+  >({});
+  const [applyCount, setApplyCount] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const qs = taskId ? `listId=${listId}&taskId=${taskId}` : `listId=${listId}`;
+    fetch(`/api/ai-update/prompt?${qs}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.prompt) setPromptText(d.prompt);
+      })
+      .catch(() => {});
+  }, [listId, taskId]);
+
+  async function copyPromptOnly() {
+    if (!promptText) return;
+    try {
+      await navigator.clipboard.writeText(promptText);
+      setCopiedPrompt(true);
+      setTimeout(() => setCopiedPrompt(false), 2000);
+    } catch {
+      setShowPrompt(true);
+    }
+  }
+
+  async function copyPromptWithFullProgress() {
+    setLoading(true);
+    try {
+      const qs = taskId
+        ? `listId=${listId}&taskId=${taskId}`
+        : `listId=${listId}`;
+      const res = await fetch(`/api/export/summary?${qs}`);
+      const data = await res.json();
+      const combined = `${data.markdown || ""}\n\n---\n\n${promptText}`;
+      await navigator.clipboard.writeText(combined);
+      setCopiedFull(true);
+      setTimeout(() => setCopiedFull(false), 2200);
+    } catch {
+      setShowPrompt(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handlePreview() {
+    setError("");
+    setLoading(true);
+    try {
+      const res = await fetch("/api/ai-update/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ listId, rawText: rawJson }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Không thể đọc dữ liệu JSON từ AI");
+        return;
+      }
+      setPreview(data);
+      setStep("preview");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleApply() {
+    if (!preview) return;
+    setError("");
+    setLoading(true);
+    try {
+      const patchedUpdates = preview.payload.updates.map((u, idx) => {
+        const key = String(u.taskId || u.taskTitle || idx);
+        const ov = overrides[key];
+        if (ov?.confirm) {
+          return {
+            ...u,
+            confirmOverride: true,
+            masteryOverrideReason: ov.reason,
+          };
+        }
+        return u;
+      });
+
+      const res = await fetch("/api/ai-update/apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          listId,
+          payload: {
+            ...preview.payload,
+            updates: patchedUpdates,
+          },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Không thể áp dụng cập nhật");
+        return;
+      }
+      setApplyCount(data.updatedCount || 0);
+      setStep("done");
+      onApplied();
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 backdrop-blur-sm p-4">
+      <div className="w-full max-w-3xl mac-card rounded-3xl p-6 max-h-[90vh] overflow-y-auto">
+        <div className="mb-4 flex items-center justify-between border-b border-black/[0.06] pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-[#5856d6]/12 text-[#5856d6]">
+              <Bot className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-[#1d1d1f]">
+                Cập nhật tiến độ bằng Prompt AI
+              </h2>
+              <p className="text-xs text-[#86868b]">
+                Copy prompt cho ChatGPT/Gemini → Dán JSON kết quả vào đây để tự cập nhật Thành thạo, Trạng thái, Checklist, Ngày ôn &amp; Lịch sử
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="rounded-full p-1.5 text-[#86868b] hover:bg-black/5"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {step === "prompt" && (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-[#5856d6]/25 bg-[#5856d6]/[0.04] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-[#1d1d1f]">
+                    Bước 1: Gửi Prompt chuẩn này cho AI thứ 3 (ChatGPT / Gemini / Claude)
+                  </p>
+                  <p className="text-[11px] text-[#6e6e73]">
+                    Prompt đã kèm danh sách Task ID, Checklist hiện tại, Trạng thái hợp lệ và cấu trúc JSON bắt buộc.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!promptText}
+                    onClick={copyPromptOnly}
+                    className="ios-press flex items-center gap-1 rounded-xl bg-white border border-black/10 px-3 py-1.5 text-xs font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]"
+                  >
+                    {copiedPrompt ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-[#34c759]" /> Đã copy Prompt
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5 text-[#5856d6]" /> Copy Prompt
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!promptText || loading}
+                    onClick={copyPromptWithFullProgress}
+                    className="ios-press flex items-center gap-1 rounded-xl bg-[#5856d6] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#4745b8]"
+                  >
+                    {copiedFull ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" /> Đã copy Tiến độ + Prompt
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-3.5 w-3.5" /> Copy Full Tiến độ + Prompt
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowPrompt((v) => !v)}
+                className="text-xs font-medium text-[#5856d6] hover:underline"
+              >
+                {showPrompt ? "Ẩn nội dung Prompt" : "Xem nội dung Prompt gửi cho AI"}
+              </button>
+
+              {showPrompt && (
+                <pre className="max-h-56 overflow-y-auto rounded-xl border border-black/10 bg-white p-3 font-mono text-[11px] text-[#1d1d1f] whitespace-pre-wrap">
+                  {promptText}
+                </pre>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#1d1d1f] mb-1.5">
+                Bước 2: Dán khối JSON mà AI thứ 3 vừa trả về
+              </label>
+              <textarea
+                rows={9}
+                value={rawJson}
+                onChange={(e) => setRawJson(e.target.value)}
+                placeholder={'{\n  "session": { "title": "...", "sessionDate": "2026-12-19" },\n  "updates": [ ... ]\n}'}
+                className="w-full rounded-2xl border border-black/10 bg-[#f5f5f7] p-3.5 font-mono text-xs focus:bg-white focus:border-[#5856d6] focus:outline-none"
+              />
+            </div>
+
+            {error && (
+              <p className="rounded-xl bg-[#ff3b30]/10 px-3 py-2 text-xs text-[#ff3b30]">
+                {error}
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={onClose}
+                className="rounded-xl px-4 py-2 text-sm text-[#6e6e73]"
+              >
+                Hủy
+              </button>
+              <button
+                disabled={!rawJson.trim() || loading}
+                onClick={handlePreview}
+                className="ios-press rounded-xl bg-[#5856d6] px-5 py-2 text-sm font-medium text-white hover:bg-[#4745b8] disabled:opacity-40"
+              >
+                {loading ? "Đang phân tích..." : "Xem trước thay đổi"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === "preview" && preview && (
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-[#f5f5f7] p-3.5 text-xs space-y-1">
+              <p className="font-semibold text-[#1d1d1f]">
+                Buổi học sẽ tạo: {preview.session.title} ({preview.session.sessionDate})
+              </p>
+              {preview.session.summary && (
+                <p className="text-[#48484a]">{preview.session.summary}</p>
+              )}
+            </div>
+
+            <div className="space-y-3">
+              {preview.items.map((item, idx) => {
+                const key = String(
+                  item.taskId || item.rawUpdate?.taskTitle || idx
+                );
+                const ov = overrides[key] || { confirm: false, reason: "" };
+
+                if (!item.matched) {
+                  return (
+                    <div
+                      key={idx}
+                      className="rounded-2xl border border-[#ff3b30]/30 bg-[#ff3b30]/8 p-3.5 text-xs text-[#ff3b30]"
+                    >
+                      {item.error}
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    key={idx}
+                    className="rounded-2xl border border-black/[0.08] bg-white p-4 space-y-2.5 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.05] pb-2">
+                      <span className="text-sm font-semibold text-[#1d1d1f]">
+                        {item.taskTitle}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-black/[0.05] px-2.5 py-0.5 font-medium">
+                          {item.currentStatus} <ArrowRight className="h-3 w-3" />{" "}
+                          <strong className={item.statusFound ? "text-[#007aff]" : "text-[#ff9500]"}>
+                            {item.nextStatus}
+                          </strong>
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#5856d6]/10 px-2.5 py-0.5 font-semibold text-[#5856d6]">
+                          Mức {item.masteryBefore} → {item.masteryAfter}
+                        </span>
+                        {item.nextReviewAfter && (
+                          <span className="rounded-full bg-[#ff9500]/12 px-2.5 py-0.5 font-medium text-[#b25e00]">
+                            Ôn: {item.nextReviewAfter}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {item.results && (
+                      <p className="text-[#1d1d1f]">
+                        <strong>Kết quả gần nhất:</strong> {item.results}
+                      </p>
+                    )}
+                    {item.activities && (
+                      <p className="text-[#48484a]">
+                        <strong>Đã làm:</strong> {item.activities}
+                      </p>
+                    )}
+                    {item.mistakes && (
+                      <p className="text-[#ff3b30]">
+                        <strong>Lỗi sai:</strong> {item.mistakes}
+                      </p>
+                    )}
+
+                    {item.matchedCheckChanges &&
+                      item.matchedCheckChanges.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {item.matchedCheckChanges.map((c, i) => (
+                            <span
+                              key={i}
+                              className={`rounded-full px-2.5 py-0.5 text-[11px] ${
+                                !c.found
+                                  ? "bg-[#ff9500]/15 text-[#b25e00]"
+                                  : c.isCompleted
+                                    ? "bg-[#34c759]/15 text-[#248a3d]"
+                                    : "bg-black/[0.05] text-[#6e6e73]"
+                              }`}
+                            >
+                              {c.isCompleted ? "✓" : "○"} {c.title}
+                              {!c.found && " (chưa khớp tên)"}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                    {item.newChecklistItems &&
+                      item.newChecklistItems.length > 0 && (
+                        <p className="text-[#007aff]">
+                          + Thêm checklist: {item.newChecklistItems.join(", ")}
+                        </p>
+                      )}
+
+                    {item.masteryCheck && !item.masteryCheck.eligible && (
+                      <div className="rounded-xl border border-[#ff9500]/40 bg-[#ff9500]/10 p-3 space-y-2">
+                        <p className="flex items-start gap-1.5 text-[#b25e00] font-medium">
+                          <AlertTriangle className="h-4 w-4 shrink-0" />
+                          {item.masteryCheck.warning}
+                        </p>
+                        <label className="flex items-center gap-2 text-[#1d1d1f]">
+                          <input
+                            type="checkbox"
+                            checked={ov.confirm}
+                            onChange={(e) =>
+                              setOverrides((p) => ({
+                                ...p,
+                                [key]: { ...ov, confirm: e.target.checked },
+                              }))
+                            }
+                          />
+                          Ghi đè nâng mức và lưu lý do
+                        </label>
+                        {ov.confirm && (
+                          <input
+                            value={ov.reason}
+                            onChange={(e) =>
+                              setOverrides((p) => ({
+                                ...p,
+                                [key]: { ...ov, reason: e.target.value },
+                              }))
+                            }
+                            placeholder="Nhập lý do ghi đè..."
+                            className="w-full rounded-xl border border-[#ff9500]/40 bg-white px-3 py-1.5 text-xs"
+                          />
+                        )}
+                      </div>
+                    )}
+
+                    {item.customError && (
+                      <p className="text-[#ff3b30]">{item.customError}</p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {error && (
+              <p className="rounded-xl bg-[#ff3b30]/10 px-3 py-2 text-xs text-[#ff3b30]">
+                {error}
+              </p>
+            )}
+
+            <div className="flex justify-between pt-2">
+              <button
+                onClick={() => setStep("prompt")}
+                className="rounded-xl px-4 py-2 text-sm text-[#6e6e73] hover:bg-black/5"
+              >
+                Quay lại sửa JSON
+              </button>
+              <button
+                disabled={
+                  loading || preview.items.some((i) => !i.matched || i.customError)
+                }
+                onClick={handleApply}
+                className="ios-press rounded-xl bg-[#34c759] px-5 py-2 text-sm font-medium text-white hover:bg-[#2db34f] disabled:opacity-40"
+              >
+                {loading ? "Đang cập nhật..." : "Xác nhận cập nhật tiến độ"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === "done" && (
+          <div className="py-6 text-center space-y-4">
+            <CheckCircle2 className="h-12 w-12 text-[#34c759] mx-auto" />
+            <div>
+              <h3 className="text-base font-semibold text-[#1d1d1f]">
+                Đã cập nhật xong tiến độ!
+              </h3>
+              <p className="text-sm text-[#6e6e73] mt-1">
+                Đã đồng bộ <strong>{applyCount}</strong> task (trạng thái, mức thành thạo, checklist, ngày ôn &amp; lịch sử buổi học).
+              </p>
+            </div>
+            <button
+              onClick={onClose}
+              className="ios-press rounded-xl bg-[#007aff] px-5 py-2 text-sm font-medium text-white"
+            >
+              Hoàn tất
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

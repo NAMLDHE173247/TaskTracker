@@ -1,0 +1,180 @@
+import { describe, it, expect } from "vitest";
+import {
+  isValidDateString,
+  shiftDateString,
+  slugify,
+} from "@/lib/domain/dates";
+import { doesRuleMatchDate } from "@/lib/domain/recurrence";
+import { computeChecklistProgress } from "@/lib/domain/progress";
+import { evaluateMasteryPromotion } from "@/lib/domain/mastery";
+import { validateCustomValues, type CustomFieldDefinition } from "@/lib/domain/custom-fields";
+import { parseTabularInput } from "@/lib/domain/tabular";
+
+describe("Domain helpers", () => {
+  it("validates calendar dates strictly including invalid leap/month dates", () => {
+    expect(isValidDateString("2026-12-19")).toBe(true);
+    expect(isValidDateString("2026-02-30")).toBe(false);
+    expect(isValidDateString("2026-13-01")).toBe(false);
+    expect(isValidDateString("not-a-date")).toBe(false);
+    expect(shiftDateString("2026-12-19", 1)).toBe("2026-12-20");
+  });
+
+  it("slugifies Vietnamese text cleanly", () => {
+    expect(slugify("Hàm & Phương thức")).toBe("ham-phuong-thuc");
+    expect(slugify("Đọc sách")).toBe("doc-sach");
+  });
+
+  it("matches daily, weekly, and once recurrence rules", () => {
+    expect(
+      doesRuleMatchDate(
+        {
+          frequency: "daily",
+          interval: 2,
+          startDate: "2026-12-19",
+          isActive: true,
+        },
+        "2026-12-21"
+      )
+    ).toBe(true);
+
+    expect(
+      doesRuleMatchDate(
+        {
+          frequency: "daily",
+          interval: 2,
+          startDate: "2026-12-19",
+          isActive: true,
+        },
+        "2026-12-20"
+      )
+    ).toBe(false);
+
+    // 2026-12-19 is Saturday (6), 2026-12-21 is Monday (1)
+    expect(
+      doesRuleMatchDate(
+        {
+          frequency: "weekly",
+          interval: 1,
+          daysOfWeek: [1, 3, 5],
+          startDate: "2026-12-19",
+          isActive: true,
+        },
+        "2026-12-21"
+      )
+    ).toBe(true);
+
+    expect(
+      doesRuleMatchDate(
+        {
+          frequency: "once",
+          interval: 1,
+          startDate: "2026-12-19",
+          isActive: true,
+        },
+        "2026-12-20"
+      )
+    ).toBe(false);
+  });
+
+  it("computes checklist progress accurately", () => {
+    expect(computeChecklistProgress([])).toEqual({
+      completed: 0,
+      total: 0,
+      percent: 0,
+    });
+    expect(
+      computeChecklistProgress([
+        { isCompleted: true },
+        { isCompleted: true },
+        { isCompleted: true },
+        { isCompleted: false },
+        { isCompleted: false },
+        { isCompleted: false },
+        { isCompleted: false },
+      ])
+    ).toEqual({ completed: 3, total: 7, percent: 43 });
+  });
+
+  it("enforces 2 distinct-date independent sessions (assistanceLevel=none) for mastery >= 3", () => {
+    // Same date twice -> NOT eligible
+    const sameDate = evaluateMasteryPromotion(3, [
+      { sessionDate: "2026-12-19", assistanceLevel: "none" },
+      { sessionDate: "2026-12-19", assistanceLevel: "none" },
+    ]);
+    expect(sameDate.eligible).toBe(false);
+    expect(sameDate.independentSessionCount).toBe(1);
+
+    // Hint session + none session -> NOT eligible
+    const withHint = evaluateMasteryPromotion(3, [
+      { sessionDate: "2026-12-19", assistanceLevel: "hint" },
+      { sessionDate: "2026-12-20", assistanceLevel: "none" },
+    ]);
+    expect(withHint.eligible).toBe(false);
+
+    // Two distinct dates with none -> eligible
+    const twoDistinct = evaluateMasteryPromotion(3, [
+      { sessionDate: "2026-12-19", assistanceLevel: "none" },
+      { sessionDate: "2026-12-21", assistanceLevel: "none" },
+    ]);
+    expect(twoDistinct.eligible).toBe(true);
+    expect(twoDistinct.independentSessionCount).toBe(2);
+  });
+
+  it("validates custom field types strictly", () => {
+    const fields: CustomFieldDefinition[] = [
+      { key: "score", name: "Điểm", type: "number", options: [], isRequired: true },
+      {
+        key: "repo",
+        name: "Link GitHub",
+        type: "url",
+        options: [],
+        isRequired: false,
+      },
+      {
+        key: "topic",
+        name: "Chủ đề",
+        type: "select",
+        options: [{ id: "oop", label: "OOP", color: "#3b82f6" }],
+        isRequired: false,
+      },
+    ];
+
+    const bad = validateCustomValues(fields, {
+      score: "abc",
+      repo: "not-a-url",
+      topic: "unknown",
+    });
+    expect(bad.valid).toBe(false);
+    expect(bad.errors.length).toBe(3);
+
+    const good = validateCustomValues(
+      fields,
+      {
+        score: "9.5",
+        repo: "https://github.com/example/csharp",
+        topic: "OOP",
+      },
+      { enforceRequired: true }
+    );
+    expect(good.valid).toBe(true);
+    expect(good.sanitized).toEqual({
+      score: 9.5,
+      repo: "https://github.com/example/csharp",
+      topic: "oop",
+    });
+  });
+
+  it("parses Google Sheets TSV paste and quoted CSV with multiline cells", () => {
+    const tsv = "Giai đoạn\tNội dung học\tGhi chú\nC# Core\tMethod\t\"Dòng 1\nDòng 2\"";
+    const parsed = parseTabularInput(tsv);
+    expect(parsed.delimiter).toBe("\t");
+    expect(parsed.headers).toEqual(["Giai đoạn", "Nội dung học", "Ghi chú"]);
+    expect(parsed.rows).toEqual([
+      {
+        "Giai đoạn": "C# Core",
+        "Nội dung học": "Method",
+        "Ghi chú": "Dòng 1\nDòng 2",
+      },
+    ]);
+  });
+});
