@@ -76,6 +76,7 @@ export function SessionsView({
   const [addRecordTaskId, setAddRecordTaskId] = useState<string>("");
   const [showRecordForm, setShowRecordForm] = useState(false);
   const [copiedJournal, setCopiedJournal] = useState(false);
+  const [copiedSessionId, setCopiedSessionId] = useState<string | null>(null);
 
   const activeWorkspaces = workspaces.filter((w) => !w.isArchived);
   const filteredLists = lists.filter(
@@ -151,33 +152,158 @@ export function SessionsView({
     }
   }, [selectedId, loadDetail]);
 
+  function formatRecordLines(r: FeedRecordDTO): string[] {
+    const out: string[] = [];
+    const loc =
+      r.workspace?.name || r.list?.name
+        ? ` (${[r.workspace?.name, r.list?.name].filter(Boolean).join(" / ")})`
+        : "";
+    out.push(`### Chủ đề: ${r.task?.title || "Task"}${loc}`);
+    out.push(
+      `- Thành thạo: Mức ${r.masteryBefore} → Mức ${r.masteryAfter} | Hỗ trợ: ${ASSISTANCE_LABELS[r.assistanceLevel] || r.assistanceLevel}`
+    );
+    if (r.activities) out.push(`- Đã làm: ${r.activities}`);
+    if (r.results) out.push(`- Kết quả: ${r.results}`);
+    if (r.mistakes) out.push(`- Lỗi hay mắc: ${r.mistakes}`);
+    if (r.assessment) out.push(`- Đánh giá chi tiết: ${r.assessment}`);
+    if (r.reviewPoints) out.push(`- Điểm cần ôn tiếp: ${r.reviewPoints}`);
+    if (r.nextReviewDate) out.push(`- Ngày ôn tiếp theo: ${r.nextReviewDate}`);
+    if (r.exercises && r.exercises.length > 0) {
+      out.push(`- Bài tập thực hành (${r.exercises.length}):`);
+      for (const ex of r.exercises) {
+        out.push(
+          `  * ${ex.title}${ex.result ? ` [${ex.result}]` : ""}${ex.score !== null && ex.score !== undefined ? ` (${ex.score}đ)` : ""}`
+        );
+        if (ex.description) out.push(`    Mô tả: ${ex.description}`);
+        if (ex.codeUrl) out.push(`    Link: ${ex.codeUrl}`);
+        if (ex.code) out.push(`    Code:\n\`\`\`\n${ex.code}\n\`\`\``);
+      }
+    }
+    if (r.questions && r.questions.length > 0) {
+      out.push(`- Câu hỏi kiểm tra (${r.questions.length}):`);
+      for (const q of r.questions) {
+        out.push(`  * Hỏi: ${q.question}${q.result ? ` [${q.result}]` : ""}`);
+        if (q.userAnswer) out.push(`    Trả lời: ${q.userAnswer}`);
+        if (q.expectedAnswer) out.push(`    Đáp án chuẩn: ${q.expectedAnswer}`);
+        if (q.feedback) out.push(`    Nhận xét: ${q.feedback}`);
+      }
+    }
+    return out;
+  }
+
+  function formatSessionLines(
+    s: LearningSessionDTO,
+    sessionRecords: FeedRecordDTO[]
+  ): string[] {
+    const out: string[] = [];
+    const ws = s.workspaceId ? wsMap.get(s.workspaceId) : null;
+    out.push(
+      `## [${s.sessionDate}] ${s.title}${ws ? ` (${ws.name})` : ""}`
+    );
+    const meta: string[] = [];
+    if (s.durationMinutes) meta.push(`Thời lượng: ${s.durationMinutes} phút`);
+    if (s.effortScore !== null && s.effortScore !== undefined)
+      meta.push(`Nỗ lực: ${s.effortScore}/10`);
+    if (s.resultScore !== null && s.resultScore !== undefined)
+      meta.push(`Kết quả: ${s.resultScore}/10`);
+    if (s.forgettingRisk) meta.push(`Nguy cơ quên: ${s.forgettingRisk}`);
+    if (meta.length > 0) out.push(`- Chỉ số: ${meta.join(" | ")}`);
+    if (s.summary) out.push(`- Tóm tắt: ${s.summary}`);
+    if (s.strengths) out.push(`- Điểm mạnh: ${s.strengths}`);
+    if (s.weaknesses) out.push(`- Điểm yếu: ${s.weaknesses}`);
+    if (s.forgettingReason) out.push(`- Lý do nguy cơ quên: ${s.forgettingReason}`);
+    if (s.homework) out.push(`- Bài về nhà: ${s.homework}`);
+    if (s.nextSessionPlan) out.push(`- Kế hoạch buổi sau: ${s.nextSessionPlan}`);
+    if (s.commitMessage) out.push(`- Git commit gợi ý: ${s.commitMessage}`);
+    if (s.auditNotes) out.push(`- Tự kiểm toán AI: ${s.auditNotes}`);
+    if (sessionRecords.length > 0) {
+      out.push("");
+      for (const r of sessionRecords) {
+        out.push(...formatRecordLines(r));
+        out.push("");
+      }
+    } else {
+      out.push("");
+    }
+    return out;
+  }
+
   async function copyFilteredJournalForAi() {
     const wsLabel = wsFilter
       ? activeWorkspaces.find((w) => w._id === wsFilter)?.name || "Workspace"
       : "Tất cả lĩnh vực";
+    const listLabel = listFilter
+      ? lists.find((l) => l._id === listFilter)?.name || listFilter
+      : "Tất cả List";
+    const taskLabel = taskFilter
+      ? allTasks.find((t) => t._id === taskFilter)?.title || taskFilter
+      : "Tất cả Task / Chủ đề";
+    const riskLabel = riskFilter || "Mọi nguy cơ quên";
+
     const lines: string[] = [
-      `# NHẬT KÝ HỌC TẬP (${wsLabel})`,
-      `Tổng số bản ghi: ${feedRecords.length} | Tổng số buổi học: ${sessions.length}`,
+      `# NHẬT KÝ HỌC TẬP ĐẦY ĐỦ (${wsLabel})`,
+      `Bộ lọc: Lĩnh vực=${wsLabel} | List=${listLabel} | Chủ đề=${taskLabel} | Nguy cơ=${riskLabel}${searchQuery.trim() ? ` | Từ khóa="${searchQuery.trim()}"` : ""}`,
+      `Tổng số buổi học khớp lọc: ${sessions.length} | Tổng số bản ghi chủ đề: ${feedRecords.length}`,
       "",
     ];
+
+    const recordsBySession = new Map<string, FeedRecordDTO[]>();
     for (const r of feedRecords) {
-      lines.push(
-        `## [${r.session?.sessionDate || ""}] ${r.task?.title || "Task"} (${r.workspace?.name || ""} / ${r.list?.name || ""})`
-      );
-      lines.push(
-        `- Buổi học: ${r.session?.title || ""} | Mức: ${r.masteryBefore} → ${r.masteryAfter} | Gợi ý: ${r.assistanceLevel}`
-      );
-      if (r.activities) lines.push(`- Đã làm: ${r.activities}`);
-      if (r.results) lines.push(`- Kết quả: ${r.results}`);
-      if (r.mistakes) lines.push(`- Lỗi sai: ${r.mistakes}`);
-      if (r.assessment) lines.push(`- Đánh giá: ${r.assessment}`);
-      if (r.reviewPoints) lines.push(`- Cần ôn tiếp: ${r.reviewPoints}`);
-      if (r.nextReviewDate) lines.push(`- Ngày ôn tiếp theo: ${r.nextReviewDate}`);
-      lines.push("");
+      const sid = String(r.sessionId);
+      const arr = recordsBySession.get(sid) || [];
+      arr.push(r);
+      recordsBySession.set(sid, arr);
     }
+
+    const includedSessionIds = new Set<string>();
+    for (const s of sessions) {
+      includedSessionIds.add(s._id);
+      lines.push(...formatSessionLines(s, recordsBySession.get(s._id) || []));
+    }
+
+    const leftoverRecords = feedRecords.filter(
+      (r) => !includedSessionIds.has(String(r.sessionId))
+    );
+    if (leftoverRecords.length > 0) {
+      lines.push("## Các bản ghi chủ đề bổ sung");
+      lines.push("");
+      for (const r of leftoverRecords) {
+        lines.push(...formatRecordLines(r));
+        lines.push("");
+      }
+    }
+
     await navigator.clipboard.writeText(lines.join("\n"));
     setCopiedJournal(true);
     setTimeout(() => setCopiedJournal(false), 2000);
+  }
+
+  async function copySingleSessionForAi(
+    sessionId: string,
+    e: React.MouseEvent
+  ) {
+    e.stopPropagation();
+    let target: SessionDetailDTO | null =
+      detail && detail._id === sessionId ? detail : null;
+    if (!target) {
+      const res = await fetch(`/api/learning-sessions/${sessionId}`);
+      if (res.ok) {
+        const d = await res.json();
+        target = d.session as SessionDetailDTO;
+      }
+    }
+    if (!target) return;
+
+    const text = [
+      `# CHI TIẾT BUỔI HỌC`,
+      "",
+      ...formatSessionLines(target, target.records || []),
+    ].join("\n");
+    await navigator.clipboard.writeText(text);
+    setCopiedSessionId(sessionId);
+    setTimeout(() => {
+      setCopiedSessionId((prev) => (prev === sessionId ? null : prev));
+    }, 2000);
   }
 
   const selectedTask = allTasks.find((t) => t._id === addRecordTaskId);
@@ -357,11 +483,20 @@ export function SessionsView({
             {sessions.map((s) => {
               const active = s._id === selectedId;
               const ws = s.workspaceId ? wsMap.get(s.workspaceId) : null;
+              const isCopied = copiedSessionId === s._id;
               return (
-                <button
+                <div
                   key={s._id}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => setSelectedId(s._id)}
-                  className={`w-full text-left rounded-2xl p-4 transition border ${
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setSelectedId(s._id);
+                    }
+                  }}
+                  className={`w-full text-left rounded-2xl p-4 transition border cursor-pointer ${
                     active
                       ? "bg-white border-[#007aff] shadow-sm"
                       : "bg-white/85 border-black/[0.06] hover:bg-white"
@@ -387,6 +522,24 @@ export function SessionsView({
                       <span className="rounded-full bg-black/[0.05] px-2 py-0.5 text-[10px] text-[#6e6e73]">
                         {s.recordCount ?? 0} chủ đề
                       </span>
+                      <button
+                        type="button"
+                        onClick={(e) => copySingleSessionForAi(s._id, e)}
+                        title="Copy riêng buổi học này cho AI"
+                        className="ios-press inline-flex items-center gap-1 rounded-lg border border-black/[0.08] bg-[#f5f5f7] px-2 py-0.5 text-[10px] font-medium text-[#1d1d1f] hover:bg-black/[0.07]"
+                      >
+                        {isCopied ? (
+                          <>
+                            <Check className="h-3 w-3 text-[#34c759]" />
+                            Đã copy
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3 text-[#5856d6]" />
+                            Copy
+                          </>
+                        )}
+                      </button>
                     </div>
                   </div>
                   <p className="text-sm font-semibold text-[#1d1d1f] line-clamp-1">
@@ -397,7 +550,7 @@ export function SessionsView({
                       {s.summary}
                     </p>
                   )}
-                </button>
+                </div>
               );
             })}
 
