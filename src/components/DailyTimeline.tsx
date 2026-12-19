@@ -183,22 +183,27 @@ export function DailyTimeline({
                 }`}
               >
                 <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                  {/* Checkbox */}
+                  {/* Checkbox with generous hit target */}
                   {!it.isPlanned && it.occurrence && onToggleOccurrence ? (
                     <button
                       type="button"
                       onClick={() => onToggleOccurrence(it.occurrence!)}
-                      className={`ios-press flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition ${
-                        it.isCompleted
-                          ? "border-[#34c759] bg-[#34c759] text-white"
-                          : isOngoing
-                            ? "border-[#007aff] bg-white"
-                            : "border-black/20 bg-white hover:border-[#007aff]"
-                      }`}
+                      aria-label={`Đánh dấu ${it.title}`}
+                      className="ios-press flex h-8 w-8 -ml-1.5 shrink-0 items-center justify-center rounded-full hover:bg-black/[0.04]"
                     >
-                      {it.isCompleted && (
-                        <Check className="h-3 w-3 stroke-[3]" />
-                      )}
+                      <span
+                        className={`flex h-5 w-5 items-center justify-center rounded-full border transition ${
+                          it.isCompleted
+                            ? "border-[#34c759] bg-[#34c759] text-white"
+                            : isOngoing
+                              ? "border-[#007aff] bg-white"
+                              : "border-black/20 bg-white group-hover:border-[#007aff]"
+                        }`}
+                      >
+                        {it.isCompleted && (
+                          <Check className="h-3 w-3 stroke-[3]" />
+                        )}
+                      </span>
                     </button>
                   ) : (
                     <Clock className="h-4 w-4 shrink-0 text-[#86868b]" />

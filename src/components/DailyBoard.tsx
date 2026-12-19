@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   Calendar,
@@ -22,6 +22,7 @@ import { DailyTaskModal } from "./DailyTaskModal";
 import { DailyTaskDrawer } from "./DailyTaskDrawer";
 import { DailyTimeline, type TimelineItem } from "./DailyTimeline";
 import { LearningRecordForm } from "./LearningRecordForm";
+import type { TodaySummary } from "./ShellContext";
 
 function shiftIsoDate(dateStr: string, delta: number): string {
   const [y, m, d] = dateStr.split("-").map(Number);
@@ -61,12 +62,14 @@ export function DailyBoard({
   masteryLevels,
   scopedListId,
   onShellRefresh,
+  onTodaySummaryChange,
 }: {
   workspaces: WorkspaceDTO[];
   lists: ListDTO[];
   masteryLevels: MasteryLevelDTO[];
   scopedListId?: string;
   onShellRefresh: () => void;
+  onTodaySummaryChange?: React.Dispatch<React.SetStateAction<TodaySummary | null>>;
 }) {
   const todayDefault = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Ho_Chi_Minh",
@@ -79,6 +82,7 @@ export function DailyBoard({
   const [displayMode, setDisplayMode] = useState<"timeline" | "list">("timeline");
   const [data, setData] = useState<DailyApiResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [isFetching, setIsFetching] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
@@ -88,10 +92,40 @@ export function DailyBoard({
     masteryLevel: number;
     workspaceId: string;
   } | null>(null);
+  const dateCacheRef = useRef<Record<string, DailyApiResponse>>({});
+
+  const applyPayload = useCallback(
+    (dateStr: string, payload: DailyApiResponse) => {
+      const cacheKey = `${scopedListId || "all"}:${dateStr}`;
+      dateCacheRef.current[cacheKey] = payload;
+      setData(payload);
+      const drafts: Record<string, string> = {};
+      for (const occ of payload.occurrences || []) {
+        drafts[occ._id] = occ.note || "";
+      }
+      setNoteDrafts(drafts);
+      if (!scopedListId && dateStr === (payload.today || todayDefault)) {
+        onTodaySummaryChange?.(payload.summary);
+      }
+    },
+    [scopedListId, todayDefault, onTodaySummaryChange]
+  );
 
   const loadDaily = useCallback(
-    async (dateStr: string) => {
-      setLoading(true);
+    async (dateStr: string, options?: { silent?: boolean }) => {
+      const cacheKey = `${scopedListId || "all"}:${dateStr}`;
+      const cached = dateCacheRef.current[cacheKey];
+      if (cached && !options?.silent) {
+        setData(cached);
+        setLoading(false);
+      }
+      if (!cached && !options?.silent && !data) {
+        setLoading(true);
+      }
+      if (!options?.silent) {
+        setIsFetching(true);
+      }
+
       try {
         const listParam = scopedListId ? `&listId=${scopedListId}` : "";
         let res = await fetch(`/api/daily?date=${dateStr}${listParam}`);
@@ -102,31 +136,36 @@ export function DailyBoard({
           payload.mode === "today" &&
           payload.pendingTaskIds?.length > 0
         ) {
-          await fetch("/api/daily/materialize", {
+          const matRes = await fetch("/api/daily/materialize", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               date: dateStr,
               listId: scopedListId,
+              includeView: true,
             }),
           });
-          res = await fetch(`/api/daily?date=${dateStr}${listParam}`);
-          payload = (await res.json()) as DailyApiResponse;
+          if (matRes.ok) {
+            const matJson = await matRes.json();
+            if (matJson.dailyView) {
+              payload = matJson.dailyView as DailyApiResponse;
+            } else {
+              res = await fetch(`/api/daily?date=${dateStr}${listParam}`);
+              payload = (await res.json()) as DailyApiResponse;
+            }
+          }
         }
 
         if (res.ok) {
-          setData(payload);
-          const drafts: Record<string, string> = {};
-          for (const occ of payload.occurrences || []) {
-            drafts[occ._id] = occ.note || "";
-          }
-          setNoteDrafts(drafts);
+          applyPayload(dateStr, payload);
         }
       } finally {
         setLoading(false);
+        setIsFetching(false);
       }
     },
-    [scopedListId]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [scopedListId, applyPayload]
   );
 
   useEffect(() => {
@@ -134,17 +173,60 @@ export function DailyBoard({
   }, [selectedDate, loadDaily]);
 
   async function toggleOccurrence(occ: DailyOccurrenceDTO) {
+    if (!data) return;
     const nextCompleted = !occ.isCompleted;
-    const res = await fetch(`/api/daily/${occ._id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isCompleted: nextCompleted }),
-    });
-    if (res.ok) {
+    const prevData = data;
+
+    // Instant optimistic update (zero flash / zero wait)
+    const optimisticOccurrences = data.occurrences.map((item) =>
+      item._id === occ._id
+        ? {
+            ...item,
+            isCompleted: nextCompleted,
+            completedAt: nextCompleted ? new Date().toISOString() : null,
+          }
+        : item
+    );
+    const optimisticSummary = {
+      completedCount: optimisticOccurrences.filter((o) => o.isCompleted).length,
+      totalCount: data.summary.totalCount,
+    };
+    const optimisticData: DailyApiResponse = {
+      ...data,
+      occurrences: optimisticOccurrences,
+      summary: optimisticSummary,
+    };
+    applyPayload(selectedDate, optimisticData);
+
+    try {
+      const res = await fetch(`/api/daily/${occ._id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isCompleted: nextCompleted }),
+      });
+      if (!res.ok) {
+        applyPayload(selectedDate, prevData);
+        return;
+      }
       const json = await res.json();
-      await loadDaily(selectedDate);
-      onShellRefresh();
       const updated = json.occurrence as DailyOccurrenceDTO;
+      setData((curr) => {
+        if (!curr) return curr;
+        const merged = curr.occurrences.map((item) =>
+          item._id === updated._id ? { ...item, ...updated } : item
+        );
+        const nextSummary = {
+          completedCount: merged.filter((o) => o.isCompleted).length,
+          totalCount: curr.summary.totalCount,
+        };
+        const nextState = { ...curr, occurrences: merged, summary: nextSummary };
+        dateCacheRef.current[`${scopedListId || "all"}:${selectedDate}`] =
+          nextState;
+        if (!scopedListId && selectedDate === (curr.today || todayDefault)) {
+          onTodaySummaryChange?.(nextSummary);
+        }
+        return nextState;
+      });
       if (
         nextCompleted &&
         updated.relatedTasks &&
@@ -158,6 +240,8 @@ export function DailyBoard({
           workspaceId: target.workspaceId,
         });
       }
+    } catch {
+      applyPayload(selectedDate, prevData);
     }
   }
 
@@ -166,17 +250,74 @@ export function DailyBoard({
     checklistItemId: string,
     currentVal: boolean
   ) {
-    const res = await fetch(`/api/daily/${occ._id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        toggleCheckItemId: checklistItemId,
-        checkCompleted: !currentVal,
-      }),
+    if (!data) return;
+    const prevData = data;
+    const nextCheckVal = !currentVal;
+
+    // Instant optimistic update for sub-check & parent Daily completion
+    const optimisticOccurrences = data.occurrences.map((item) => {
+      if (item._id !== occ._id) return item;
+      const nextChecks = (item.checks || []).map((chk) =>
+        chk.checklistItemId === checklistItemId
+          ? {
+              ...chk,
+              isCompleted: nextCheckVal,
+              completedAt: nextCheckVal ? new Date().toISOString() : null,
+            }
+          : chk
+      );
+      const allChecked =
+        nextChecks.length > 0 && nextChecks.every((c) => c.isCompleted);
+      return {
+        ...item,
+        checks: nextChecks,
+        isCompleted: nextChecks.length > 0 ? allChecked : item.isCompleted,
+      };
     });
-    if (res.ok) {
-      await loadDaily(selectedDate);
-      onShellRefresh();
+    const optimisticSummary = {
+      completedCount: optimisticOccurrences.filter((o) => o.isCompleted).length,
+      totalCount: data.summary.totalCount,
+    };
+    applyPayload(selectedDate, {
+      ...data,
+      occurrences: optimisticOccurrences,
+      summary: optimisticSummary,
+    });
+
+    try {
+      const res = await fetch(`/api/daily/${occ._id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          toggleCheckItemId: checklistItemId,
+          checkCompleted: nextCheckVal,
+        }),
+      });
+      if (!res.ok) {
+        applyPayload(selectedDate, prevData);
+        return;
+      }
+      const json = await res.json();
+      const updated = json.occurrence as DailyOccurrenceDTO;
+      setData((curr) => {
+        if (!curr) return curr;
+        const merged = curr.occurrences.map((item) =>
+          item._id === updated._id ? { ...item, ...updated } : item
+        );
+        const nextSummary = {
+          completedCount: merged.filter((o) => o.isCompleted).length,
+          totalCount: curr.summary.totalCount,
+        };
+        const nextState = { ...curr, occurrences: merged, summary: nextSummary };
+        dateCacheRef.current[`${scopedListId || "all"}:${selectedDate}`] =
+          nextState;
+        if (!scopedListId && selectedDate === (curr.today || todayDefault)) {
+          onTodaySummaryChange?.(nextSummary);
+        }
+        return nextState;
+      });
+    } catch {
+      applyPayload(selectedDate, prevData);
     }
   }
 
@@ -296,6 +437,11 @@ export function DailyBoard({
                 Về hôm nay
               </button>
             )}
+            {isFetching && data && (
+              <span className="text-[11px] font-medium text-[#86868b] animate-pulse">
+                Đang đồng bộ...
+              </span>
+            )}
             <span className="rounded-full bg-[#34c759]/12 px-3 py-1 text-xs font-semibold text-[#248a3d]">
               Hoàn thành {completed}/{total} công việc ({percent}%)
             </span>
@@ -347,7 +493,7 @@ export function DailyBoard({
       )}
 
       {/* Main List or Timeline */}
-      {loading ? (
+      {loading && !data ? (
         <div className="mac-card rounded-3xl p-8 text-center text-sm text-[#86868b]">
           Đang tải danh sách ngày {selectedDate}...
         </div>
@@ -584,7 +730,7 @@ export function DailyBoard({
           defaultListId={scopedListId}
           onClose={() => setShowCreate(false)}
           onCreated={() => {
-            loadDaily(selectedDate);
+            loadDaily(selectedDate, { silent: true });
             onShellRefresh();
           }}
         />
@@ -595,7 +741,7 @@ export function DailyBoard({
           taskId={editingTaskId}
           onClose={() => setEditingTaskId(null)}
           onUpdated={() => {
-            loadDaily(selectedDate);
+            loadDaily(selectedDate, { silent: true });
             onShellRefresh();
           }}
         />

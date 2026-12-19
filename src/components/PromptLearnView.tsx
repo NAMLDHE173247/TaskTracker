@@ -96,13 +96,11 @@ export function PromptLearnView({
     const data = await res.json();
     const items = (data.prompts || []) as PromptTemplateDTO[];
     setTemplates(items);
-    if (
-      items.length > 0 &&
-      (!selectedTemplateId || !items.some((t) => t._id === selectedTemplateId))
-    ) {
-      setSelectedTemplateId(items[0]._id);
-    }
-  }, [selectedTemplateId]);
+    setSelectedTemplateId((prev) => {
+      if (items.length === 0) return "";
+      return prev && items.some((t) => t._id === prev) ? prev : items[0]._id;
+    });
+  }, []);
 
   useEffect(() => {
     loadTemplates();

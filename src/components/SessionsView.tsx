@@ -109,12 +109,13 @@ export function SessionsView({
       const d = await sRes.json();
       const list = (d.sessions || []) as LearningSessionDTO[];
       setSessions(list);
-      if (list.length === 0) {
-        setSelectedId(null);
-        setDetail(null);
-      } else if (!selectedId || !list.some((s) => s._id === selectedId)) {
-        setSelectedId(list[0]._id);
-      }
+      setSelectedId((prev) => {
+        if (list.length === 0) {
+          setDetail(null);
+          return null;
+        }
+        return prev && list.some((s) => s._id === prev) ? prev : list[0]._id;
+      });
     }
 
     if (rRes.ok) {
@@ -124,20 +125,13 @@ export function SessionsView({
 
     if (tRes.ok) {
       const td = await tRes.json();
-      setAllTasks(td.tasks || []);
-      if (td.tasks?.length > 0 && !addRecordTaskId) {
-        setAddRecordTaskId(td.tasks[0]._id);
+      const taskItems = (td.tasks || []) as TaskDTO[];
+      setAllTasks(taskItems);
+      if (taskItems.length > 0) {
+        setAddRecordTaskId((prev) => prev || taskItems[0]._id);
       }
     }
-  }, [
-    wsFilter,
-    listFilter,
-    taskFilter,
-    riskFilter,
-    searchQuery,
-    selectedId,
-    addRecordTaskId,
-  ]);
+  }, [wsFilter, listFilter, taskFilter, riskFilter, searchQuery]);
 
   const loadDetail = useCallback(async (id: string) => {
     const res = await fetch(`/api/learning-sessions/${id}`);

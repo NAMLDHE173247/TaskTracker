@@ -28,6 +28,7 @@ import type {
   TaskDTO,
   WorkspaceDTO,
 } from "@/types/tracker";
+import type { TodaySummary } from "./ShellContext";
 import { DailyBoard } from "./DailyBoard";
 import { NewTaskModal } from "./NewTaskModal";
 import { ViewColumnsModal } from "./ViewColumnsModal";
@@ -54,12 +55,14 @@ export function ListTasksView({
   lists,
   masteryLevels,
   onShellRefresh,
+  onTodaySummaryChange,
 }: {
   listId: string;
   workspaces: WorkspaceDTO[];
   lists: ListDTO[];
   masteryLevels: MasteryLevelDTO[];
   onShellRefresh: () => void;
+  onTodaySummaryChange?: React.Dispatch<React.SetStateAction<TodaySummary | null>>;
 }) {
   const router = useRouter();
   const [list, setList] = useState<ListDTO | null>(null);
@@ -124,45 +127,34 @@ export function ListTasksView({
   }
 
   const loadListData = useCallback(async () => {
-    const listRes = await fetch(`/api/lists/${listId}`);
-    if (!listRes.ok) return;
-    const listJson = await listRes.json();
-    const loadedList = listJson.list as ListDTO;
-    setList(loadedList);
-
-    const [gRes, sRes, tRes, cfRes, vRes] = await Promise.all([
-      fetch(`/api/groups?listId=${listId}`),
-      fetch(`/api/statuses?workspaceId=${loadedList.workspaceId}`),
-      fetch(
-        `/api/tasks?listId=${listId}&taskType=main&includeArchived=${showArchived}`
-      ),
-      fetch(`/api/custom-fields?listId=${listId}`),
-      fetch(`/api/list-views?listId=${listId}`),
-    ]);
-
-    if (gRes.ok) setGroups((await gRes.json()).groups || []);
-    if (sRes.ok) setStatuses((await sRes.json()).statuses || []);
-    if (tRes.ok) setTasks((await tRes.json()).tasks || []);
-    if (cfRes.ok) setCustomFields((await cfRes.json()).customFields || []);
-    if (vRes.ok) {
-      const loadedViews = ((await vRes.json()).views || []) as ListViewDTO[];
-      setViews(loadedViews);
-      if (
-        loadedViews.length > 0 &&
-        (!activeViewId || !loadedViews.some((v) => v._id === activeViewId))
-      ) {
-        const def =
-          loadedViews.find((v) => v.isDefault) || loadedViews[0];
-        setActiveViewId(def._id);
-      }
-    }
-  }, [listId, showArchived, activeViewId]);
+    const res = await fetch(
+      `/api/lists/${listId}/bundle?includeArchived=${showArchived}`
+    );
+    if (!res.ok) return;
+    const bundle = await res.json();
+    setList(bundle.list as ListDTO);
+    setGroups(bundle.groups || []);
+    setStatuses(bundle.statuses || []);
+    setTasks(bundle.tasks || []);
+    setCustomFields(bundle.customFields || []);
+    const loadedViews = (bundle.views || []) as ListViewDTO[];
+    setViews(loadedViews);
+    setActiveViewId((prev) => {
+      if (prev && loadedViews.some((v) => v._id === prev)) return prev;
+      if (loadedViews.length === 0) return "";
+      const def = loadedViews.find((v) => v.isDefault) || loadedViews[0];
+      return def._id;
+    });
+  }, [listId, showArchived]);
 
   useEffect(() => {
     loadListData();
   }, [loadListData]);
 
-  if (!list) {
+  const shellList = lists.find((l) => l._id === listId);
+  const resolvedList = list || shellList || null;
+
+  if (!resolvedList) {
     return (
       <div className="mac-card rounded-3xl p-8 text-center text-sm text-[#86868b]">
         Đang tải dữ liệu...
@@ -170,15 +162,24 @@ export function ListTasksView({
     );
   }
 
-  if (list.defaultView === "daily") {
+  if (resolvedList.defaultView === "daily") {
     return (
       <DailyBoard
         workspaces={workspaces}
         lists={lists}
         masteryLevels={masteryLevels}
-        scopedListId={list._id}
+        scopedListId={resolvedList._id}
         onShellRefresh={onShellRefresh}
+        onTodaySummaryChange={onTodaySummaryChange}
       />
+    );
+  }
+
+  if (!list) {
+    return (
+      <div className="mac-card rounded-3xl p-8 text-center text-sm text-[#86868b]">
+        Đang tải dữ liệu...
+      </div>
     );
   }
 
@@ -215,12 +216,20 @@ export function ListTasksView({
   ].filter((sec) => sec.group !== null || sec.items.length > 0);
 
   async function handleQuickStatusChange(taskId: string, nextStatusId: string) {
-    await fetch(`/api/tasks/${taskId}`, {
+    const prevTasks = tasks;
+    setTasks((curr) =>
+      curr.map((t) => (t._id === taskId ? { ...t, statusId: nextStatusId } : t))
+    );
+    const res = await fetch(`/api/tasks/${taskId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ statusId: nextStatusId }),
     });
-    await loadListData();
+    if (!res.ok) {
+      setTasks(prevTasks);
+      return;
+    }
+    loadListData();
   }
 
   async function handleRestoreTask(taskId: string) {
@@ -649,6 +658,7 @@ export function ListTasksView({
                       {section.items.map((task) => (
                         <tr
                           key={task._id}
+                          onMouseEnter={() => router.prefetch(`/tasks/${task._id}`)}
                           onClick={() => router.push(`/tasks/${task._id}`)}
                           className="cursor-pointer transition hover:bg-[#007aff]/[0.03]"
                         >

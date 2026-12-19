@@ -4,11 +4,12 @@ import { requireAuth } from "@/lib/auth/guard";
 import { getTodayDateString } from "@/lib/domain/dates";
 import { calendarDateSchema, objectIdSchema } from "@/lib/domain/validation";
 import { handleRouteError } from "@/lib/services/errors";
-import { materializeDailyOccurrences } from "@/lib/services/daily";
+import { getDailyView, materializeDailyOccurrences } from "@/lib/services/daily";
 
 const materializeSchema = z.object({
   date: calendarDateSchema.optional(),
   listId: objectIdSchema.optional(),
+  includeView: z.boolean().optional(),
 });
 
 export async function POST(request: NextRequest) {
@@ -20,6 +21,10 @@ export async function POST(request: NextRequest) {
     const result = await materializeDailyOccurrences(date, {
       listId: body.listId,
     });
+    if (body.includeView) {
+      const dailyView = await getDailyView(date, { listId: body.listId });
+      return NextResponse.json({ ...result, dailyView });
+    }
     return NextResponse.json(result);
   } catch (err) {
     return handleRouteError(err);
