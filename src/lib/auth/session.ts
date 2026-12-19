@@ -93,13 +93,23 @@ export async function verifySessionToken(
   }
 }
 
-export function getSessionCookieOptions() {
+export function getSessionCookieOptions(options?: {
+  rememberMe?: boolean;
+  secure?: boolean;
+}) {
+  const rememberMe = options?.rememberMe ?? true;
+  const secure = options?.secure ?? process.env.NODE_ENV === "production";
   return {
     name: SESSION_COOKIE_NAME,
     httpOnly: true,
     sameSite: "lax" as const,
-    secure: process.env.NODE_ENV === "production",
+    secure,
     path: "/",
-    maxAge: SESSION_TTL_SECONDS,
+    ...(rememberMe
+      ? {
+          maxAge: SESSION_TTL_SECONDS,
+          expires: new Date(Date.now() + SESSION_TTL_SECONDS * 1000),
+        }
+      : {}),
   };
 }

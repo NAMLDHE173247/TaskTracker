@@ -5,6 +5,7 @@ import { getSessionCookieOptions, signSessionToken } from "@/lib/auth/session";
 
 const loginSchema = z.object({
   password: z.string().min(1),
+  rememberMe: z.boolean().optional().default(true),
 });
 
 function verifyPasswordTimingSafe(input: string, expected: string): boolean {
@@ -39,10 +40,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const isHttps =
+      request.headers.get("x-forwarded-proto") === "https" ||
+      request.nextUrl.protocol === "https:";
     const token = await signSessionToken("owner");
     const response = NextResponse.json({ ok: true });
     response.cookies.set({
-      ...getSessionCookieOptions(),
+      ...getSessionCookieOptions({
+        rememberMe: parsed.data.rememberMe,
+        secure: isHttps,
+      }),
       value: token,
     });
     return response;

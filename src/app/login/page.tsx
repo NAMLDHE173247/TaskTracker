@@ -1,14 +1,39 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Lock, ArrowRight } from "lucide-react";
+
+function getSafeNextFromWindow(): string {
+  if (typeof window === "undefined") return "/daily";
+  const next = new URLSearchParams(window.location.search).get("next");
+  if (!next || !next.startsWith("/") || next.startsWith("//") || next === "/login") {
+    return "/daily";
+  }
+  return next;
+}
 
 export default function LoginPage() {
   const router = useRouter();
   const [password, setPassword] = useState("");
+  const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/auth/me")
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && d?.authenticated) {
+          router.replace(getSafeNextFromWindow());
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -18,14 +43,14 @@ export default function LoginPage() {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ password, rememberMe }),
       });
       const data = await res.json();
       if (!res.ok) {
         setError(data.error || "Đăng nhập thất bại");
         return;
       }
-      router.push("/daily");
+      router.replace(getSafeNextFromWindow());
       router.refresh();
     } catch {
       setError("Không thể kết nối máy chủ");
@@ -58,6 +83,16 @@ export default function LoginPage() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          <input
+            type="text"
+            name="username"
+            autoComplete="username"
+            value="owner"
+            readOnly
+            className="hidden"
+            tabIndex={-1}
+            aria-hidden="true"
+          />
           <div>
             <label
               htmlFor="password"
@@ -67,7 +102,9 @@ export default function LoginPage() {
             </label>
             <input
               id="password"
+              name="password"
               type="password"
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Nhập mật khẩu..."
@@ -76,6 +113,16 @@ export default function LoginPage() {
               required
             />
           </div>
+
+          <label className="flex items-center gap-2 text-xs text-[#6e6e73] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(e) => setRememberMe(e.target.checked)}
+              className="h-4 w-4 rounded accent-[#007aff]"
+            />
+            Ghi nhớ đăng nhập (30 ngày)
+          </label>
 
           {error && (
             <p className="rounded-xl bg-[#ff3b30]/10 px-3 py-2 text-xs font-medium text-[#ff3b30]">

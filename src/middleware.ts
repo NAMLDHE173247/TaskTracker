@@ -1,10 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth/session";
 
-const PUBLIC_PATHS = ["/login", "/api/auth/login", "/api/auth/logout", "/api/health"];
+const PUBLIC_PATHS = ["/api/auth/login", "/api/auth/logout", "/api/auth/me", "/api/health"];
+
+function getSafeNextPath(nextParam: string | null): string {
+  if (!nextParam || !nextParam.startsWith("/") || nextParam.startsWith("//")) {
+    return "/daily";
+  }
+  return nextParam;
+}
 
 export async function middleware(request: NextRequest) {
-  const { pathname } = request.nextUrl;
+  const { pathname, searchParams } = request.nextUrl;
 
   if (
     pathname.startsWith("/_next") ||
@@ -16,6 +23,14 @@ export async function middleware(request: NextRequest) {
 
   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
   const session = await verifySessionToken(token);
+
+  if (pathname === "/login") {
+    if (session) {
+      const target = getSafeNextPath(searchParams.get("next"));
+      return NextResponse.redirect(new URL(target, request.url));
+    }
+    return NextResponse.next();
+  }
 
   if (!session) {
     if (pathname.startsWith("/api/")) {
