@@ -12,6 +12,7 @@ import { parseTabularInput } from "@/lib/domain/tabular";
 import {
   buildProgressDayScopes,
   buildProgressWeekScopes,
+  parseProgressScopeParams,
 } from "@/lib/domain/progress-scopes";
 import type { GroupDTO, TaskDTO } from "@/types/tracker";
 
@@ -296,5 +297,17 @@ describe("Domain helpers", () => {
         taskCount: 1,
       },
     ]);
+
+    const parsedScope = parseProgressScopeParams(
+      new URLSearchParams(
+        "listId=l1&taskIds=t1, t3&groupIds=g1,g2&scopeLabel=Tu%E1%BA%A7n%201"
+      )
+    );
+    expect(parsedScope).toEqual({
+      taskId: undefined,
+      taskIds: ["t1", "t3"],
+      groupIds: ["g1", "g2"],
+      scopeLabel: "Tuần 1",
+    });
   });
 });

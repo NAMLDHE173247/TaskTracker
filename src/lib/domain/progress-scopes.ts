@@ -198,3 +198,36 @@ export function buildProgressDayScopes(
       taskCount: item.taskIds.length,
     }));
 }
+
+export interface ProgressScopeFilter {
+  taskId?: string;
+  taskIds?: string[];
+  groupIds?: string[];
+  scopeLabel?: string;
+}
+
+export function parseProgressScopeParams(
+  searchParams: URLSearchParams
+): ProgressScopeFilter {
+  const taskId = searchParams.get("taskId") || undefined;
+  const rawTaskIds = searchParams.get("taskIds");
+  const rawGroupIds = searchParams.get("groupIds");
+  const scopeLabel =
+    searchParams.get("scopeLabel")?.trim().slice(0, 120) || undefined;
+
+  const taskIds = rawTaskIds
+    ? rawTaskIds
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : undefined;
+  const groupIds = rawGroupIds
+    ? rawGroupIds
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : undefined;
+
+  return { taskId, taskIds, groupIds, scopeLabel };
+}
+

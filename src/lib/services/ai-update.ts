@@ -129,17 +129,53 @@ export function extractJsonFromAiResponse(rawText: string): unknown {
   }
 }
 
+export interface AiPromptScopeOptions {
+  taskId?: string;
+  taskIds?: string[];
+  groupIds?: string[];
+  scopeLabel?: string;
+}
+
 export async function generateAiProgressPrompt(
   listId: string,
-  taskId?: string
+  taskIdOrOptions?: string | AiPromptScopeOptions
 ) {
+  const options: AiPromptScopeOptions =
+    typeof taskIdOrOptions === "string"
+      ? { taskId: taskIdOrOptions }
+      : taskIdOrOptions ?? {};
+
   if (!isValidObjectId(listId)) {
     throw new BadRequestError("Invalid listId ObjectId");
+  }
+  if (options.taskId && !isValidObjectId(options.taskId)) {
+    throw new BadRequestError("Invalid taskId ObjectId");
+  }
+  for (const tid of options.taskIds ?? []) {
+    if (!isValidObjectId(tid)) {
+      throw new BadRequestError("Invalid taskIds ObjectId");
+    }
+  }
+  for (const gid of options.groupIds ?? []) {
+    if (!isValidObjectId(gid)) {
+      throw new BadRequestError("Invalid groupIds ObjectId");
+    }
   }
   await connectDB();
 
   const list = await List.findById(listId).lean();
   if (!list) throw new NotFoundError("List not found");
+
+  const taskQuery: Record<string, unknown> = options.taskId
+    ? { _id: options.taskId, listId, isArchived: false }
+    : { listId, taskType: "main", isArchived: false };
+
+  if (!options.taskId && options.taskIds && options.taskIds.length > 0) {
+    taskQuery._id = { $in: options.taskIds };
+  }
+  if (!options.taskId && options.groupIds && options.groupIds.length > 0) {
+    taskQuery.groupId = { $in: options.groupIds };
+  }
 
   const [workspace, statuses, customFields, tasks] = await Promise.all([
     Workspace.findById(list.workspaceId).lean(),
@@ -149,13 +185,7 @@ export async function generateAiProgressPrompt(
     CustomField.find({ listId, isArchived: false })
       .sort({ position: 1 })
       .lean(),
-    Task.find(
-      taskId
-        ? { _id: taskId, listId, isArchived: false }
-        : { listId, taskType: "main", isArchived: false }
-    )
-      .sort({ position: 1 })
-      .lean(),
+    Task.find(taskQuery).sort({ position: 1 }).lean(),
   ]);
 
   const statusNames = statuses.map((s) => s.name).join(" | ");
@@ -194,7 +224,7 @@ export async function generateAiProgressPrompt(
 (2) Khi tôi học xong và yêu cầu "xuất kết quả cập nhật", bạn PHẢI tổng hợp các thông số buổi học và TRẢ VỀ DUY NHẤT 1 KHỐI JSON hợp lệ (bọc trong \`\`\`json ... \`\`\`, không kèm chữ thừa bên ngoài) để hệ thống TaskTracker tự động cập nhật dữ liệu.
 
 === THÔNG TIN HỆ THỐNG CẦN ĐỂ CẬP NHẬT ===
-Hệ thống đang ở: Workspace "${workspace?.name || "Workspace"}" / List "${list.name}"
+Hệ thống đang ở: Workspace "${workspace?.name || "Workspace"}" / List "${list.name}"${options.scopeLabel ? ` (Phạm vi: ${options.scopeLabel})` : ""}
 Ngày hôm nay: ${today}
 Các trạng thái hợp lệ (statusName): ${statusNames}
 Thang mức độ thành thạo (masteryAfter):

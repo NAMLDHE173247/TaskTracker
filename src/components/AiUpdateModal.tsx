@@ -1,16 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
   Bot,
+  CalendarDays,
+  CalendarRange,
   Check,
   CheckCircle2,
   Copy,
+  Layers,
   Sparkles,
   X,
 } from "lucide-react";
+import { copyTextToClipboard } from "@/lib/clipboard";
+import {
+  buildProgressDayScopes,
+  buildProgressWeekScopes,
+} from "@/lib/domain/progress-scopes";
+import type { GroupDTO, TaskDTO } from "@/types/tracker";
 
 interface PreviewItem {
   matched: boolean;
@@ -54,22 +63,58 @@ interface PreviewResponse {
   };
 }
 
+function buildScopeQuery(
+  listId: string,
+  filter: {
+    taskId?: string;
+    taskIds?: string[];
+    groupIds?: string[];
+    scopeLabel?: string;
+  }
+) {
+  const qs = new URLSearchParams({ listId });
+  if (filter.taskId) qs.set("taskId", filter.taskId);
+  if (filter.taskIds?.length) qs.set("taskIds", filter.taskIds.join(","));
+  if (filter.groupIds?.length) qs.set("groupIds", filter.groupIds.join(","));
+  if (filter.scopeLabel) qs.set("scopeLabel", filter.scopeLabel);
+  return qs.toString();
+}
+
 export function AiUpdateModal({
   listId,
   taskId,
+  groups: initialGroups,
+  tasks: initialTasks,
   onClose,
   onApplied,
 }: {
   listId: string;
   taskId?: string;
+  groups?: GroupDTO[];
+  tasks?: TaskDTO[];
   onClose: () => void;
   onApplied: () => void;
 }) {
   const [step, setStep] = useState<"prompt" | "preview" | "done">("prompt");
+  const [bundleGroups, setBundleGroups] = useState<GroupDTO[]>(
+    initialGroups ?? []
+  );
+  const [bundleTasks, setBundleTasks] = useState<TaskDTO[]>(
+    initialTasks ?? []
+  );
+  const [scopeMode, setScopeMode] = useState<"all" | "day" | "week">("all");
+  const [selectedDayId, setSelectedDayId] = useState<string>("");
+  const [selectedWeekId, setSelectedWeekId] = useState<string>("");
+
   const [promptText, setPromptText] = useState("");
+  const [promptTaskCount, setPromptTaskCount] = useState<number | null>(null);
+  const [loadingPrompt, setLoadingPrompt] = useState(false);
   const [showPrompt, setShowPrompt] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [copiedFull, setCopiedFull] = useState(false);
+  const [copyNotice, setCopyNotice] = useState("");
+  const promptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
   const [rawJson, setRawJson] = useState("");
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [overrides, setOverrides] = useState<
@@ -80,38 +125,152 @@ export function AiUpdateModal({
   const [error, setError] = useState("");
 
   useEffect(() => {
-    const qs = taskId ? `listId=${listId}&taskId=${taskId}` : `listId=${listId}`;
-    fetch(`/api/ai-update/prompt?${qs}`)
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.prompt) setPromptText(d.prompt);
+    if (taskId || (initialGroups !== undefined && initialTasks !== undefined)) {
+      return;
+    }
+    fetch(`/api/lists/${listId}/bundle?includeArchived=false`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((bundle) => {
+        if (!bundle) return;
+        setBundleGroups(bundle.groups || []);
+        setBundleTasks(bundle.tasks || []);
       })
       .catch(() => {});
-  }, [listId, taskId]);
+  }, [listId, taskId, initialGroups, initialTasks]);
+
+  const resolvedGroups = initialGroups ?? bundleGroups;
+  const resolvedTasks = initialTasks ?? bundleTasks;
+
+  const dayScopes = useMemo(
+    () => buildProgressDayScopes(resolvedGroups, resolvedTasks),
+    [resolvedGroups, resolvedTasks]
+  );
+  const weekScopes = useMemo(
+    () => buildProgressWeekScopes(resolvedGroups, resolvedTasks),
+    [resolvedGroups, resolvedTasks]
+  );
+  const activeTasks = useMemo(
+    () => resolvedTasks.filter((t) => !t.isArchived),
+    [resolvedTasks]
+  );
+
+  useEffect(() => {
+    if (scopeMode === "day") {
+      const valid =
+        dayScopes.some((d) => d.id === selectedDayId) ||
+        activeTasks.some((t) => `task:${t._id}` === selectedDayId);
+      if (!valid) {
+        const first =
+          dayScopes[0]?.id ||
+          (activeTasks[0] ? `task:${activeTasks[0]._id}` : "");
+        if (first) setSelectedDayId(first);
+      }
+    } else if (scopeMode === "week") {
+      const valid =
+        weekScopes.weeks.some((w) => w.id === selectedWeekId) ||
+        weekScopes.groupScopes.some((g) => g.id === selectedWeekId);
+      if (!valid) {
+        const first =
+          weekScopes.weeks[0]?.id || weekScopes.groupScopes[0]?.id || "";
+        if (first) setSelectedWeekId(first);
+      }
+    }
+  }, [
+    scopeMode,
+    dayScopes,
+    weekScopes,
+    activeTasks,
+    selectedDayId,
+    selectedWeekId,
+  ]);
+
+  const activeScopeFilter = useMemo(() => {
+    if (taskId) return { taskId };
+    if (scopeMode === "day") {
+      const day = dayScopes.find((d) => d.id === selectedDayId);
+      if (day) return { taskIds: day.taskIds, scopeLabel: day.label };
+      const single = activeTasks.find((t) => `task:${t._id}` === selectedDayId);
+      if (single) return { taskId: single._id, scopeLabel: single.title };
+    }
+    if (scopeMode === "week") {
+      const week = weekScopes.weeks.find((w) => w.id === selectedWeekId);
+      if (week) return { groupIds: week.groupIds, scopeLabel: week.label };
+      const grp = weekScopes.groupScopes.find((g) => g.id === selectedWeekId);
+      if (grp) return { groupIds: grp.groupIds, scopeLabel: grp.label };
+    }
+    return {};
+  }, [
+    taskId,
+    scopeMode,
+    dayScopes,
+    weekScopes,
+    activeTasks,
+    selectedDayId,
+    selectedWeekId,
+  ]);
+
+  const scopeQueryString = useMemo(
+    () => buildScopeQuery(listId, activeScopeFilter),
+    [listId, activeScopeFilter]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingPrompt(true);
+    fetch(`/api/ai-update/prompt?${scopeQueryString}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (cancelled) return;
+        if (d.prompt) setPromptText(d.prompt);
+        if (typeof d.taskCount === "number") setPromptTaskCount(d.taskCount);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingPrompt(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [scopeQueryString]);
 
   async function copyPromptOnly() {
     if (!promptText) return;
-    try {
-      await navigator.clipboard.writeText(promptText);
+    setCopyNotice("");
+    const ok = await copyTextToClipboard(promptText);
+    if (ok) {
       setCopiedPrompt(true);
       setTimeout(() => setCopiedPrompt(false), 2000);
-    } catch {
+    } else {
       setShowPrompt(true);
+      setCopyNotice(
+        "Trình duyệt đang chặn copy tự động. Hãy bấm Ctrl+C (Cmd+C) từ khung Prompt bên dưới."
+      );
+      setTimeout(() => {
+        promptTextareaRef.current?.focus();
+        promptTextareaRef.current?.select();
+      }, 50);
     }
   }
 
   async function copyPromptWithFullProgress() {
+    if (!promptText) return;
+    setCopyNotice("");
     setLoading(true);
     try {
-      const qs = taskId
-        ? `listId=${listId}&taskId=${taskId}`
-        : `listId=${listId}`;
+      const qs = buildScopeQuery(listId, activeScopeFilter);
       const res = await fetch(`/api/export/summary?${qs}`);
       const data = await res.json();
       const combined = `${data.markdown || ""}\n\n---\n\n${promptText}`;
-      await navigator.clipboard.writeText(combined);
-      setCopiedFull(true);
-      setTimeout(() => setCopiedFull(false), 2200);
+      const ok = await copyTextToClipboard(combined);
+      if (ok) {
+        setCopiedFull(true);
+        setTimeout(() => setCopiedFull(false), 2200);
+      } else {
+        setShowPrompt(true);
+        setCopyNotice(
+          "Trình duyệt đang chặn copy tự động. Hãy copy thủ công phần Prompt bên dưới."
+        );
+      }
     } catch {
       setShowPrompt(true);
     } finally {
@@ -222,9 +381,9 @@ export function AiUpdateModal({
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
-                    disabled={!promptText}
+                    disabled={!promptText || loadingPrompt}
                     onClick={copyPromptOnly}
-                    className="ios-press flex items-center gap-1 rounded-xl bg-white border border-black/10 px-3 py-1.5 text-xs font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]"
+                    className="ios-press flex items-center gap-1 rounded-xl bg-white border border-black/10 px-3 py-1.5 text-xs font-medium text-[#1d1d1f] hover:bg-[#f5f5f7] disabled:opacity-50"
                   >
                     {copiedPrompt ? (
                       <>
@@ -238,9 +397,9 @@ export function AiUpdateModal({
                   </button>
                   <button
                     type="button"
-                    disabled={!promptText || loading}
+                    disabled={!promptText || loading || loadingPrompt}
                     onClick={copyPromptWithFullProgress}
-                    className="ios-press flex items-center gap-1 rounded-xl bg-[#5856d6] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#4745b8]"
+                    className="ios-press flex items-center gap-1 rounded-xl bg-[#5856d6] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#4745b8] disabled:opacity-50"
                   >
                     {copiedFull ? (
                       <>
@@ -248,12 +407,127 @@ export function AiUpdateModal({
                       </>
                     ) : (
                       <>
-                        <Sparkles className="h-3.5 w-3.5" /> Copy Full Tiến độ + Prompt
+                        <Sparkles className="h-3.5 w-3.5" />{" "}
+                        {activeScopeFilter.scopeLabel
+                          ? "Copy Tiến độ + Prompt (đã chọn)"
+                          : "Copy Full Tiến độ + Prompt"}
                       </>
                     )}
                   </button>
                 </div>
               </div>
+
+              {!taskId && (
+                <div className="space-y-2 border-t border-[#5856d6]/15 pt-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-[#6e6e73] mr-1">
+                      Phạm vi tiến độ:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setScopeMode("all")}
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                        scopeMode === "all"
+                          ? "bg-[#5856d6] text-white"
+                          : "bg-white border border-black/10 text-[#48484a] hover:bg-black/5"
+                      }`}
+                    >
+                      <Layers className="h-3 w-3" />
+                      Tất cả
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScopeMode("day")}
+                      disabled={dayScopes.length === 0 && activeTasks.length === 0}
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-40 ${
+                        scopeMode === "day"
+                          ? "bg-[#007aff] text-white"
+                          : "bg-white border border-black/10 text-[#48484a] hover:bg-black/5"
+                      }`}
+                    >
+                      <CalendarDays className="h-3 w-3" />
+                      Theo ngày
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScopeMode("week")}
+                      disabled={
+                        weekScopes.weeks.length === 0 &&
+                        weekScopes.groupScopes.length === 0
+                      }
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-40 ${
+                        scopeMode === "week"
+                          ? "bg-[#5856d6] text-white"
+                          : "bg-white border border-black/10 text-[#48484a] hover:bg-black/5"
+                      }`}
+                    >
+                      <CalendarRange className="h-3 w-3" />
+                      Theo tuần / nhóm
+                    </button>
+                    {promptTaskCount !== null && (
+                      <span className="ml-auto text-[11px] text-[#6e6e73]">
+                        {loadingPrompt
+                          ? "Đang cập nhật prompt..."
+                          : `Đang chọn: ${promptTaskCount} mục`}
+                      </span>
+                    )}
+                  </div>
+
+                  {scopeMode === "day" && (
+                    <select
+                      value={selectedDayId}
+                      onChange={(e) => setSelectedDayId(e.target.value)}
+                      className="w-full rounded-xl border border-black/10 bg-white px-3 py-1.5 text-xs text-[#1d1d1f] focus:border-[#007aff] focus:outline-none"
+                    >
+                      {dayScopes.length > 0 && (
+                        <optgroup label="Gộp theo Ngày (đủ các nhóm trong ngày)">
+                          {dayScopes.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.label} ({d.taskCount} mục: {d.sublabel})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {activeTasks.length > 0 && (
+                        <optgroup label="Từng bài / mục riêng lẻ">
+                          {activeTasks.map((t) => (
+                            <option key={t._id} value={`task:${t._id}`}>
+                              {t.title}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  )}
+
+                  {scopeMode === "week" && (
+                    <select
+                      value={selectedWeekId}
+                      onChange={(e) => setSelectedWeekId(e.target.value)}
+                      className="w-full rounded-xl border border-black/10 bg-white px-3 py-1.5 text-xs text-[#1d1d1f] focus:border-[#5856d6] focus:outline-none"
+                    >
+                      {weekScopes.weeks.length > 0 && (
+                        <optgroup label="Gộp cả Tuần">
+                          {weekScopes.weeks.map((w) => (
+                            <option key={w.id} value={w.id}>
+                              {w.label} ({w.taskCount} mục: {w.groupNames.join(", ")})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {weekScopes.groupScopes.length > 0 && (
+                        <optgroup label="Theo từng nhóm / giai đoạn">
+                          {weekScopes.groupScopes.map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {g.label} ({g.taskCount} mục)
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  )}
+                </div>
+              )}
 
               <button
                 type="button"
@@ -264,9 +538,21 @@ export function AiUpdateModal({
               </button>
 
               {showPrompt && (
-                <pre className="max-h-56 overflow-y-auto rounded-xl border border-black/10 bg-white p-3 font-mono text-[11px] text-[#1d1d1f] whitespace-pre-wrap">
-                  {promptText}
-                </pre>
+                <div className="space-y-1.5">
+                  {copyNotice && (
+                    <p className="rounded-lg bg-[#ff9500]/12 px-2.5 py-1.5 text-[11px] font-medium text-[#9a5700]">
+                      {copyNotice}
+                    </p>
+                  )}
+                  <textarea
+                    ref={promptTextareaRef}
+                    readOnly
+                    rows={10}
+                    value={promptText}
+                    onClick={(e) => e.currentTarget.select()}
+                    className="w-full rounded-xl border border-black/10 bg-white p-3 font-mono text-[11px] text-[#1d1d1f] focus:border-[#5856d6] focus:outline-none"
+                  />
+                </div>
               )}
             </div>
 

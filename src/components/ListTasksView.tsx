@@ -1254,6 +1254,8 @@ export function ListTasksView({
       {showAiUpdateModal && (
         <AiUpdateModal
           listId={list._id}
+          groups={groups}
+          tasks={tasks}
           onClose={() => setShowAiUpdateModal(false)}
           onApplied={loadListData}
         />
