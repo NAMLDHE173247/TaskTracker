@@ -627,19 +627,44 @@ export async function exportListCsv(listId: string) {
   };
 }
 
+export interface ExportProgressOptions {
+  taskId?: string;
+  taskIds?: string[];
+  groupIds?: string[];
+  scopeLabel?: string;
+}
+
 export async function exportListProgressReport(
   listId: string,
-  taskId?: string
+  taskIdOrOptions?: string | ExportProgressOptions
 ) {
+  const options: ExportProgressOptions =
+    typeof taskIdOrOptions === "string"
+      ? { taskId: taskIdOrOptions }
+      : taskIdOrOptions ?? {};
+
   assertObjectId(listId, "listId");
-  if (taskId) assertObjectId(taskId, "taskId");
+  if (options.taskId) assertObjectId(options.taskId, "taskId");
+  for (const tid of options.taskIds ?? []) {
+    assertObjectId(tid, "taskIds");
+  }
+  for (const gid of options.groupIds ?? []) {
+    assertObjectId(gid, "groupIds");
+  }
   await connectDB();
 
   const list = await List.findById(listId).lean();
   if (!list) throw new NotFoundError("List not found");
 
   const taskQuery: Record<string, unknown> = { listId, isArchived: false };
-  if (taskId) taskQuery._id = taskId;
+  if (options.taskId) {
+    taskQuery._id = options.taskId;
+  } else if (options.taskIds && options.taskIds.length > 0) {
+    taskQuery._id = { $in: options.taskIds };
+  }
+  if (options.groupIds && options.groupIds.length > 0) {
+    taskQuery.groupId = { $in: options.groupIds };
+  }
 
   const [workspace, groups, statuses, masteryLevels, customFields, tasks] =
     await Promise.all([
@@ -696,8 +721,9 @@ export async function exportListProgressReport(
     0
   );
 
+  const scopeSuffix = options.scopeLabel ? ` — ${options.scopeLabel}` : "";
   const lines: string[] = [
-    `# BẢNG TIẾN ĐỘ & NHẬT KÝ HỌC TẬP: ${workspace?.name || "Workspace"} / ${list.name}`,
+    `# BẢNG TIẾN ĐỘ & NHẬT KÝ HỌC TẬP: ${workspace?.name || "Workspace"} / ${list.name}${scopeSuffix}`,
     `Ngày xuất: ${new Date().toISOString().slice(0, 10)}`,
     `Số nội dung: ${tasks.length} | Tổng checklist: ${doneCheckItems}/${totalCheckItems} | Tổng buổi học liên quan: ${sessions.length} | Tổng bản ghi học tập: ${records.length}`,
     "",
