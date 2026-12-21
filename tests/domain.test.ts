@@ -177,4 +177,23 @@ describe("Domain helpers", () => {
       },
     ]);
   });
+
+  it("strips outer markdown code fences from AI-generated TSV output", () => {
+    const fenced = [
+      "```tsv",
+      "STT\tGiai đoạn\tNội dung học",
+      "1\tNgữ pháp\tPresent Perfect",
+      "```",
+    ].join("\n");
+    const parsed = parseTabularInput(fenced);
+    expect(parsed.delimiter).toBe("\t");
+    expect(parsed.headers).toEqual(["STT", "Giai đoạn", "Nội dung học"]);
+    expect(parsed.rows).toEqual([
+      {
+        STT: "1",
+        "Giai đoạn": "Ngữ pháp",
+        "Nội dung học": "Present Perfect",
+      },
+    ]);
+  });
 });

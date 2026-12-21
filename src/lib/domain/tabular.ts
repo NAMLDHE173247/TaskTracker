@@ -66,12 +66,26 @@ export function parseDelimitedRecords(
   return rows.filter((row) => row.some((cell) => cell !== ""));
 }
 
+function stripMarkdownCodeFence(rawText: string): string {
+  const trimmed = rawText.replace(/^\uFEFF/, "").trim();
+  const lines = trimmed.split(/\r?\n/);
+  if (lines.length >= 2 && /^\s*```[a-zA-Z0-9_-]*\s*$/.test(lines[0])) {
+    const endIdx =
+      lines.length >= 3 && /^\s*```\s*$/.test(lines[lines.length - 1])
+        ? lines.length - 1
+        : lines.length;
+    return lines.slice(1, endIdx).join("\n");
+  }
+  return rawText;
+}
+
 export function parseTabularInput(
   rawText: string,
   forcedDelimiter?: "," | "\t"
 ): ParsedTabularData {
-  const delimiter = forcedDelimiter ?? detectDelimiter(rawText);
-  const matrix = parseDelimitedRecords(rawText, delimiter);
+  const cleanedText = stripMarkdownCodeFence(rawText);
+  const delimiter = forcedDelimiter ?? detectDelimiter(cleanedText);
+  const matrix = parseDelimitedRecords(cleanedText, delimiter);
   if (matrix.length === 0) {
     return { delimiter, headers: [], rows: [] };
   }

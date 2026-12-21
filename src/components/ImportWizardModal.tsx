@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Check,
   CheckCircle2,
@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 
+import { copyTextToClipboard } from "@/lib/clipboard";
 import type { CustomFieldDTO, GroupDTO, StatusDTO } from "@/types/tracker";
 
 type DomainPreset = "programming" | "english" | "reading" | "general";
@@ -41,6 +42,59 @@ function detectDomainPreset(
   return "general";
 }
 
+const PRESET_LABELS: Record<DomainPreset, string> = {
+  programming: "Lập trình / Kỹ thuật",
+  english: "Tiếng Anh / Ngoại ngữ",
+  reading: "Đọc sách / Tài liệu",
+  general: "Tổng quát / Công việc",
+};
+
+function formatCustomFieldRule(cf: CustomFieldDTO): string {
+  const reqTag = cf.isRequired ? " [BẮT BUỘC]" : "";
+  switch (cf.type) {
+    case "number":
+      return `  + ${cf.name}${reqTag}: chỉ ghi số (vd: 10, 9.5), không kèm chữ/đơn vị (hoặc để trống).`;
+    case "date":
+      return `  + ${cf.name}${reqTag}: đúng định dạng YYYY-MM-DD (hoặc để trống).`;
+    case "checkbox":
+      return `  + ${cf.name}${reqTag}: chỉ ghi true hoặc false (hoặc để trống).`;
+    case "url":
+      return `  + ${cf.name}${reqTag}: URL hợp lệ bắt đầu bằng http:// hoặc https:// (hoặc để trống).`;
+    case "select":
+      return cf.options.length > 0
+        ? `  + ${cf.name}${reqTag}: chọn đúng 1 giá trị trong [${cf.options
+            .map((o) => o.label)
+            .join(" | ")}] (hoặc để trống).`
+        : `  + ${cf.name}${reqTag}: 1 giá trị ngắn gọn trên 1 dòng (hoặc để trống).`;
+    case "multi_select":
+      return cf.options.length > 0
+        ? `  + ${cf.name}${reqTag}: chọn từ [${cf.options
+            .map((o) => o.label)
+            .join(" | ")}], phân tách bằng dấu phẩy (hoặc để trống).`
+        : `  + ${cf.name}${reqTag}: văn bản ngắn trên 1 dòng (hoặc để trống).`;
+    default:
+      return `  + ${cf.name}${reqTag}: văn bản ngắn trên 1 dòng (hoặc để trống).`;
+  }
+}
+
+function sampleValueForCustomField(cf: CustomFieldDTO): string {
+  switch (cf.type) {
+    case "number":
+      return "1";
+    case "date":
+      return "2026-12-22";
+    case "checkbox":
+      return "false";
+    case "url":
+      return "https://example.com";
+    case "select":
+    case "multi_select":
+      return cf.options[0]?.label || "";
+    default:
+      return "";
+  }
+}
+
 function buildDomainTemplate(params: {
   preset: DomainPreset;
   workspaceName: string;
@@ -53,6 +107,10 @@ function buildDomainTemplate(params: {
     params.statuses.length > 0
       ? params.statuses.map((s) => s.name).join(" | ")
       : "Chưa học | Đang học | Ôn tập | Hoàn thành | Tạm dừng";
+  const defaultStatusName =
+    params.statuses.find((s) => s.isDefault)?.name ||
+    params.statuses[0]?.name ||
+    "Chưa học";
   const groupList =
     params.groups.length > 0
       ? params.groups.map((g) => g.name).join(", ")
@@ -77,10 +135,10 @@ function buildDomainTemplate(params: {
 
   if (params.preset === "programming") {
     domainExtraCol = cfNames.length === 0 ? "Link code" : "";
-    domainRules = `- Giai đoạn: chương/module lập trình${groupList ? ` (nhóm hiện có: ${groupList})` : " (vd: C# Cơ bản, OOP, LINQ)"}
-- Nội dung học: tên khái niệm / kỹ thuật (BẮT BUỘC, mỗi dòng 1 chủ đề)
+    domainRules = `- Giai đoạn: chương/module lập trình${groupList ? ` (ưu tiên dùng đúng tên nhóm hiện có nếu phù hợp: ${groupList})` : " (vd: C# Cơ bản, OOP, LINQ)"}
+- Nội dung học: tên khái niệm / kỹ thuật (BẮT BUỘC, mỗi dòng 1 chủ đề cụ thể)
 - Kiến thức cần nắm: cú pháp, cơ chế hoạt động, lỗi dễ gặp
-- Bài tập thực hành: đề bài code cụ thể (vd: viết hàm SumTo, thiết kế class)
+- Bài tập thực hành: đề bài code cụ thể, có thể kiểm chứng (vd: viết hàm SumTo, thiết kế class)
 - Ghi chú: lưu ý kỹ thuật hoặc link tham khảo`;
     sampleRows = [
       [
@@ -110,8 +168,8 @@ function buildDomainTemplate(params: {
     ];
   } else if (params.preset === "english") {
     domainExtraCol = cfNames.length === 0 ? "Ví dụ câu / IPA" : "";
-    domainRules = `- Giai đoạn: kỹ năng / chuyên đề${groupList ? ` (nhóm hiện có: ${groupList})` : " (vd: Ngữ pháp, Từ vựng, Nghe - Nói)"}
-- Nội dung học: tên chủ điểm ngữ pháp hoặc bộ từ vựng (BẮT BUỘC)
+    domainRules = `- Giai đoạn: kỹ năng / chuyên đề${groupList ? ` (ưu tiên dùng đúng tên nhóm hiện có nếu phù hợp: ${groupList})` : " (vd: Ngữ pháp, Từ vựng, Nghe - Nói)"}
+- Nội dung học: tên chủ điểm ngữ pháp hoặc bộ từ vựng (BẮT BUỘC, mỗi dòng 1 đơn vị rõ ràng)
 - Kiến thức cần nắm: công thức, cách dùng, dấu hiệu nhận biết hoặc nghĩa/từ loại
 - Bài tập thực hành: viết câu ví dụ, bài tập chia thì, đặt hội thoại ngắn
 - Ghi chú: bẫy thường gặp hoặc nguồn luyện nghe`;
@@ -143,7 +201,7 @@ function buildDomainTemplate(params: {
     ];
   } else if (params.preset === "reading") {
     domainExtraCol = cfNames.length === 0 ? "Số trang" : "";
-    domainRules = `- Giai đoạn: tên sách hoặc phần/chương${groupList ? ` (nhóm hiện có: ${groupList})` : " (vd: Clean Code - Chương 1)"}
+    domainRules = `- Giai đoạn: tên sách hoặc phần/chương${groupList ? ` (ưu tiên dùng đúng tên nhóm hiện có nếu phù hợp: ${groupList})` : " (vd: Clean Code - Chương 1)"}
 - Nội dung học: tên chương hoặc tư tưởng cốt lõi (BẮT BUỘC)
 - Kiến thức cần nắm: tóm tắt các ý chính quan trọng nhất
 - Bài tập thực hành: hành động áp dụng thực tế sau khi đọc
@@ -163,7 +221,7 @@ function buildDomainTemplate(params: {
       ],
     ];
   } else {
-    domainRules = `- Giai đoạn: nhóm hoặc hạng mục công việc${groupList ? ` (nhóm hiện có: ${groupList})` : ""}
+    domainRules = `- Giai đoạn: nhóm hoặc hạng mục công việc${groupList ? ` (ưu tiên dùng đúng tên nhóm hiện có nếu phù hợp: ${groupList})` : ""}
 - Nội dung học: tên task / đầu việc cụ thể (BẮT BUỘC)
 - Kiến thức cần nắm: mô tả yêu cầu hoặc thông tin cần nhớ
 - Bài tập thực hành: các bước thực hiện / đầu ra mong muốn
@@ -191,9 +249,9 @@ function buildDomainTemplate(params: {
 
   const normalizedRows = sampleRows.map((row) => {
     const base = row.slice(0, baseHeaders.length);
-    const cfEmpty = cfNames.map(() => "");
+    const cfSample = params.customFields.map(sampleValueForCustomField);
     const extra = domainExtraCol ? [row[baseHeaders.length] || ""] : [];
-    return [...base, ...cfEmpty, ...extra];
+    return [...base, ...cfSample, ...extra];
   });
 
   const sampleTsv = [
@@ -209,23 +267,56 @@ function buildDomainTemplate(params: {
     ...normalizedRows.map((r) => r.map(escapeCsv).join(",")),
   ].join("\r\n");
 
-  const prompt = `Hãy chuyển đổi dữ liệu bên dưới thành bảng TSV (cách nhau bằng ký tự Tab) để import vào List "${params.listName}" (Workspace "${params.workspaceName}") trong TaskTracker:
+  const customFieldSection =
+    params.customFields.length > 0
+      ? `- Các cột tùy chỉnh (Custom Fields) sẵn có của List này:\n${params.customFields
+          .map(formatCustomFieldRule)
+          .join("\n")}`
+      : domainExtraCol
+        ? `- ${domainExtraCol}: thông tin bổ sung đặc thù (${
+            params.preset === "programming"
+              ? "link repo/code/tài liệu tham khảo nếu có, hoặc để trống"
+              : params.preset === "english"
+                ? "1 câu ví dụ tiếng Anh hoặc phiên âm IPA (vd: /ˈɪmplɪment/), hoặc để trống"
+                : "số trang hoặc chương tham chiếu (vd: Trang 17-30), hoặc để trống"
+          }).`
+        : "";
 
-1. Dòng đầu tiên BẮT BUỘC dùng đúng các tiêu đề cột sau:
+  const prompt = `Bạn là trợ lý chuẩn hóa dữ liệu cho ứng dụng học tập & quản lý tiến độ TaskTracker.
+Nhiệm vụ: Tạo hoặc chuyển đổi dữ liệu đầu vào thành bảng TSV (Tab-Separated Values) hợp lệ để import trực tiếp vào List "${params.listName}" (Workspace "${params.workspaceName}", loại: ${PRESET_LABELS[params.preset]}).
+
+Mỗi dòng dữ liệu sẽ trở thành 1 task / đơn vị học tập độc lập trong TaskTracker:
+- Nếu tôi dán ghi chú, đề cương, bảng copy hoặc tài liệu thô: hãy trích xuất, tách nhỏ hợp lý và giữ nguyên đầy đủ dữ liệu gốc (không tự bịa tiến độ/trạng thái nếu dữ liệu gốc đã ghi rõ).
+- Nếu tôi chỉ nêu chủ đề hoặc yêu cầu lập lộ trình: hãy tự thiết kế danh sách task bài bản, sắp xếp từ cơ bản đến nâng cao.
+
+=== 1. ĐỊNH DẠNG ĐẦU RA BẮT BUỘC (TUÂN THỦ TUYỆT ĐỐI) ===
+- Trả về DUY NHẤT 1 code block \`\`\`tsv ... \`\`\` để tôi bấm Copy giữ nguyên ký tự Tab (\\t). KHÔNG viết lời chào, giải thích hay ghi chú nào bên ngoài code block.
+- Phân tách cột bằng ký tự Tab thật (\\t). TUYỆT ĐỐI KHÔNG dùng bảng Markdown (|...|), KHÔNG căn lề bằng khoảng trắng (space).
+- Dòng 1 BẮT BUỘC giữ nguyên chính xác ${allHeaders.length} tiêu đề cột sau (đúng thứ tự, đúng chính tả):
 ${allHeaders.join("\t")}
+- Mọi dòng dữ liệu PHẢI có đủ đúng ${allHeaders.length} cột (ô nào trống vẫn giữ ký tự Tab để để trống, không cắt bớt Tab ở cuối dòng).
+- Mỗi task nằm trên đúng 1 dòng duy nhất: KHÔNG xuống dòng bên trong ô (nếu có nhiều ý hãy nối bằng "; "), KHÔNG đặt ký tự Tab bên trong nội dung ô, tránh dấu ngoặc kép ".
 
-2. Quy tắc cho loại task này (${params.preset.toUpperCase()}):
+=== 2. QUY TẮC TỪNG CỘT ===
+- STT: số thứ tự nguyên tăng dần (1, 2, 3...).
 ${domainRules}
-- Mức độ thành thạo: chỉ ghi 1 số từ 0 đến 4 (0: Chưa học, 1: Hiểu lý thuyết, 2: Cần xem mẫu, 3: Tự làm độc lập, 4: Thành thạo)
-- Trạng thái: dùng đúng một trong các giá trị của Workspace này: ${statusList}
-- Ngày ôn tiếp theo: đúng định dạng YYYY-MM-DD (hoặc để trống)
-${cfNames.length > 0 ? `- Các cột tùy chỉnh sẵn có (${cfNames.join(", ")}): điền giá trị phù hợp hoặc để trống.` : ""}
+  + LƯU Ý "Nội dung học": đây là khóa chống trùng lặp khi import — tên mỗi dòng PHẢI khác nhau, cụ thể và súc tích (không đặt chung chung kiểu "Bài 1", "Phần tiếp theo").
+- Mức độ thành thạo: CHỈ ghi 1 chữ số nguyên từ 0 đến 4 (không kèm chữ giải thích):
+  + 0 = Chưa học (mặc định cho lộ trình mới hoặc mục chưa có tiến độ)
+  + 1 = Hiểu lý thuyết
+  + 2 = Cần xem mẫu / gợi ý
+  + 3 = Tự làm độc lập
+  + 4 = Thành thạo, áp dụng & giải thích được
+- Trạng thái: dùng ĐÚNG 1 trong các giá trị của Workspace này: ${statusList} (mặc định nếu chưa rõ: "${defaultStatusName}").
+- Ngày ôn tiếp theo: đúng định dạng YYYY-MM-DD (vd: 2026-12-25) nếu đã có trong dữ liệu gốc hoặc được yêu cầu; nếu chưa có thì ĐỂ TRỐNG (không ghi "Hôm nay", "N/A", "Chưa có").
+${customFieldSection ? `${customFieldSection}\n` : ""}
+=== 3. VÍ DỤ MẪU CHUẨN (${allHeaders.length} cột) ===
+\`\`\`tsv
+${sampleTsv}
+\`\`\`
 
-3. Nếu ô nào có nhiều dòng, bọc trong ngoặc kép "..." hoặc nối bằng dấu "; ".
-4. Chỉ trả về duy nhất khối mã TSV thuần để tôi copy-paste trực tiếp, không giải thích thêm.
-
-DỮ LIỆU CẦN CHUYỂN ĐỔI:
-[Dán dữ liệu / ghi chú của bạn vào đây]`;
+=== 4. DỮ LIỆU HOẶC YÊU CẦU CỦA TÔI ===
+[Dán ghi chú / tài liệu / bảng thô / hoặc mô tả chủ đề muốn tạo lộ trình vào đây]`;
 
   return { allHeaders, sampleTsv, sampleCsv, prompt };
 }
@@ -315,6 +406,8 @@ export function ImportWizardModal({
   const [error, setError] = useState("");
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [showPromptPreview, setShowPromptPreview] = useState(false);
+  const [copyFallbackNotice, setCopyFallbackNotice] = useState("");
+  const promptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   function insertSample() {
     setSourceType("paste");
@@ -335,13 +428,22 @@ export function ImportWizardModal({
   }
 
   async function copyAiPrompt() {
-    try {
-      await navigator.clipboard.writeText(template.prompt);
+    setCopyFallbackNotice("");
+    const copied = await copyTextToClipboard(template.prompt);
+    if (copied) {
       setCopiedPrompt(true);
       setTimeout(() => setCopiedPrompt(false), 2000);
-    } catch {
-      setShowPromptPreview(true);
+      return;
     }
+
+    setShowPromptPreview(true);
+    setCopyFallbackNotice(
+      "Trình duyệt đang chặn copy tự động. Hãy bấm Ctrl+C (hoặc Cmd+C) từ khung Prompt bên dưới."
+    );
+    setTimeout(() => {
+      promptTextareaRef.current?.focus();
+      promptTextareaRef.current?.select();
+    }, 50);
   }
 
   function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -559,9 +661,21 @@ export function ImportWizardModal({
               </div>
 
               {showPromptPreview && (
-                <pre className="max-h-44 overflow-y-auto rounded-xl border border-black/10 bg-white p-2.5 font-mono text-[11px] text-[#1d1d1f] whitespace-pre-wrap">
-                  {template.prompt}
-                </pre>
+                <div className="space-y-1.5">
+                  {copyFallbackNotice && (
+                    <p className="rounded-lg bg-[#ff9500]/12 px-2.5 py-1.5 text-[11px] font-medium text-[#9a5700]">
+                      {copyFallbackNotice}
+                    </p>
+                  )}
+                  <textarea
+                    ref={promptTextareaRef}
+                    readOnly
+                    rows={10}
+                    value={template.prompt}
+                    onClick={(e) => e.currentTarget.select()}
+                    className="w-full rounded-xl border border-black/10 bg-white p-2.5 font-mono text-[11px] text-[#1d1d1f] focus:border-[#007aff] focus:outline-none"
+                  />
+                </div>
               )}
             </div>
 
