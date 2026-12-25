@@ -1,20 +1,43 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   --bg-canvas: #f5f5f7;
   --bg-sidebar: rgba(251, 251, 253, 0.82);
   --bg-surface: #ffffff;
+  --bg-surface-elevated: #f5f5f7;
+  --text-primary: #1d1d1f;
+  --text-secondary: #6e6e73;
+  --text-muted: #86868b;
   --border-hairline: rgba(0, 0, 0, 0.07);
   --apple-blue: #007aff;
   --ease-out-expo: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
+.dark {
+  color-scheme: dark;
+  --bg-canvas: #131314;
+  --bg-sidebar: rgba(24, 24, 27, 0.92);
+  --bg-surface: #1e1f20;
+  --bg-surface-elevated: #282a2c;
+  --text-primary: #e3e3e3;
+  --text-secondary: #9aa0a6;
+  --text-muted: #787d84;
+  --border-hairline: rgba(255, 255, 255, 0.1);
+  --apple-blue: #3b82f6;
+}
+
 body {
   background: radial-gradient(circle at 18% 0%, #ffffff 0%, #f5f5f7 52%, #efeff4 100%);
-  color: #1d1d1f;
+  color: var(--text-primary);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
+}
+
+.dark body {
+  background: #131314;
+  color: var(--text-primary);
 }
 
 .mac-glass {
@@ -23,10 +46,57 @@ body {
   -webkit-backdrop-filter: blur(22px) saturate(180%);
 }
 
+.dark .mac-glass {
+  background: rgba(24, 25, 28, 0.88);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
 .mac-card {
   background: #ffffff;
   border: 1px solid rgba(0, 0, 0, 0.065);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.025);
+}
+
+.dark .mac-card {
+  background: #1e1f20;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), 0 10px 28px rgba(0, 0, 0, 0.28);
+}
+
+/* Dark mode mapping for Apple light-mode tokens across modals, drawers, and views */
+.dark .text-\[\#1d1d1f\] {
+  color: #e3e3e3;
+}
+.dark .text-\[\#6e6e73\],
+.dark .text-\[\#86868b\] {
+  color: #9aa0a6;
+}
+.dark .text-\[\#48484a\] {
+  color: #b0b5bc;
+}
+.dark .bg-\[\#f5f5f7\] {
+  background-color: #282a2c;
+}
+.dark .bg-white {
+  background-color: #1e1f20;
+}
+.dark .border-black\/\[0\.06\],
+.dark .border-black\/\[0\.07\],
+.dark .border-black\/\[0\.08\],
+.dark .border-black\/10,
+.dark .border-black\/15,
+.dark .border-black\/20 {
+  border-color: rgba(255, 255, 255, 0.12);
+}
+.dark .divide-black\/\[0\.045\] > :not(:last-child),
+.dark .divide-black\/\[0\.05\] > :not(:last-child),
+.dark .divide-black\/\[0\.06\] > :not(:last-child) {
+  border-color: rgba(255, 255, 255, 0.08);
+}
+.dark input,
+.dark textarea,
+.dark select {
+  color-scheme: dark;
 }
 
 .ios-press {

@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Menu, X } from "lucide-react";
+import { Menu, Moon, PanelLeftOpen, Sun, X } from "lucide-react";
 import type { ListDTO, MasteryLevelDTO, WorkspaceDTO } from "@/types/tracker";
 import { Sidebar } from "./Sidebar";
+import { useTheme } from "./ThemeProvider";
 import {
   ShellContext,
   type ShellContextData,
@@ -23,6 +24,30 @@ export function AppShell({
   const [todaySummary, setTodaySummary] = useState<TodaySummary | null>(null);
   const [shellLoading, setShellLoading] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const { theme, toggleTheme } = useTheme();
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("tasktracker-sidebar-collapsed") === "true") {
+        setSidebarCollapsed(true);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const toggleSidebarCollapsed = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("tasktracker-sidebar-collapsed", String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
 
   const loadShell = useCallback(async () => {
     try {
@@ -62,12 +87,17 @@ export function AppShell({
     <ShellContext.Provider value={ctxValue}>
       <div className="flex h-screen overflow-hidden">
         {/* Desktop Sidebar (never unmounts across workspace routes) */}
-        <div className="hidden md:flex h-full">
+        <div
+          className={`hidden md:flex h-full transition-all duration-200 overflow-hidden ${
+            sidebarCollapsed ? "w-0 opacity-0 pointer-events-none" : "w-64 opacity-100"
+          }`}
+        >
           <Sidebar
             workspaces={workspaces}
             lists={lists}
             todaySummary={todaySummary}
             onRefresh={loadShell}
+            onCollapse={toggleSidebarCollapsed}
           />
         </div>
 
@@ -88,7 +118,7 @@ export function AppShell({
               />
               <button
                 onClick={() => setMobileOpen(false)}
-                className="m-3 h-9 w-9 flex items-center justify-center rounded-full bg-white/90 text-[#1d1d1f] shadow"
+                className="m-3 h-9 w-9 flex items-center justify-center rounded-full bg-white/90 dark:bg-[#282a2c] text-[#1d1d1f] dark:text-[#e3e3e3] shadow"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -98,21 +128,44 @@ export function AppShell({
 
         {/* Main Viewport */}
         <main className="flex-1 flex flex-col min-w-0 overflow-y-auto">
-          <div className="flex md:hidden items-center justify-between px-4 py-3 border-b border-black/[0.06] mac-glass sticky top-0 z-20">
+          <div className="flex md:hidden items-center justify-between px-4 py-3 border-b border-black/[0.06] dark:border-white/[0.08] mac-glass sticky top-0 z-20">
             <button
               onClick={() => setMobileOpen(true)}
-              className="rounded-xl p-2 bg-black/[0.05] text-[#1d1d1f]"
+              className="rounded-xl p-2 bg-black/[0.05] dark:bg-white/[0.08] text-[#1d1d1f] dark:text-[#e3e3e3]"
             >
               <Menu className="h-4 w-4" />
             </button>
-            <span className="text-sm font-semibold text-[#1d1d1f]">
+            <span className="text-sm font-semibold text-[#1d1d1f] dark:text-[#e3e3e3]">
               TaskTracker
             </span>
-            <div className="w-8" />
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="rounded-xl p-2 bg-black/[0.05] dark:bg-white/[0.08] text-[#1d1d1f] dark:text-[#e3e3e3]"
+              title={theme === "dark" ? "Chế độ ban ngày" : "Chế độ ban đêm"}
+            >
+              {theme === "dark" ? (
+                <Sun className="h-4 w-4 text-amber-400" />
+              ) : (
+                <Moon className="h-4 w-4" />
+              )}
+            </button>
           </div>
 
-          <div className="flex-1 w-full px-4 py-5 md:px-6 lg:px-8">
-            {typeof children === "function" ? children(ctxValue) : children}
+          <div className="flex-1 w-full px-3 py-2.5 md:px-5 md:py-3 flex items-start gap-2">
+            {sidebarCollapsed && (
+              <button
+                type="button"
+                onClick={toggleSidebarCollapsed}
+                title="Mở thanh bên"
+                className="ios-press hidden md:flex shrink-0 mt-1 rounded-xl border border-black/15 dark:border-white/20 bg-white/80 dark:bg-[#282a2c] p-1.5 text-[#5f6368] dark:text-[#e3e3e3] hover:bg-black/[0.05] dark:hover:bg-white/[0.1] shadow-xs"
+              >
+                <PanelLeftOpen className="h-4 w-4" />
+              </button>
+            )}
+            <div className="flex-1 min-w-0">
+              {typeof children === "function" ? children(ctxValue) : children}
+            </div>
           </div>
         </main>
       </div>
