@@ -59,7 +59,7 @@ export function DailyTaskModal({
   const [error, setError] = useState("");
 
   useEffect(() => {
-    fetch("/api/tasks?taskType=main")
+    fetch("/api/tasks?taskType=main&compact=true")
       .then((r) => r.json())
       .then((d) => setMainTasks(d.tasks || []))
       .catch(() => {});

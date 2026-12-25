@@ -52,6 +52,53 @@ async function findMatchingActiveDailyTasks(dateStr: string, listId?: string) {
     }));
 }
 
+async function loadWorkspaceAndListNameMaps(
+  tasks: Array<{ workspaceId: unknown; listId: unknown }>
+) {
+  const wsIds = Array.from(new Set(tasks.map((t) => String(t.workspaceId))));
+  const listIds = Array.from(new Set(tasks.map((t) => String(t.listId))));
+
+  const [workspaces, lists] = await Promise.all([
+    wsIds.length > 0
+      ? Workspace.find({ _id: { $in: wsIds } })
+          .select("_id name")
+          .lean()
+      : Promise.resolve([]),
+    listIds.length > 0
+      ? List.find({ _id: { $in: listIds } })
+          .select("_id name")
+          .lean()
+      : Promise.resolve([]),
+  ]);
+
+  return {
+    wsMap: new Map(workspaces.map((w) => [String(w._id), w.name])),
+    listMap: new Map(lists.map((l) => [String(l._id), l.name])),
+  };
+}
+
+function buildSnapshotFromMaps(
+  task: {
+    title: string;
+    notes: string;
+    workspaceId: unknown;
+    listId: unknown;
+    startTime?: string | null;
+    endTime?: string | null;
+  },
+  wsMap: Map<string, string>,
+  listMap: Map<string, string>
+) {
+  return {
+    title: task.title,
+    notes: task.notes ?? "",
+    workspaceName: wsMap.get(String(task.workspaceId)) ?? "Workspace",
+    listName: listMap.get(String(task.listId)) ?? "List",
+    startTime: task.startTime ?? null,
+    endTime: task.endTime ?? null,
+  };
+}
+
 async function buildSnapshotForTask(task: {
   title: string;
   notes: string;
@@ -60,18 +107,8 @@ async function buildSnapshotForTask(task: {
   startTime?: string | null;
   endTime?: string | null;
 }) {
-  const [ws, list] = await Promise.all([
-    Workspace.findById(task.workspaceId).select("name").lean(),
-    List.findById(task.listId).select("name").lean(),
-  ]);
-  return {
-    title: task.title,
-    notes: task.notes ?? "",
-    workspaceName: ws?.name ?? "Workspace",
-    listName: list?.name ?? "List",
-    startTime: task.startTime ?? null,
-    endTime: task.endTime ?? null,
-  };
+  const { wsMap, listMap } = await loadWorkspaceAndListNameMaps([task]);
+  return buildSnapshotFromMaps(task, wsMap, listMap);
 }
 
 async function upsertOccurrenceIdempotent(
@@ -144,37 +181,102 @@ export async function getDailyView(
     dateStr < today ? "past" : dateStr === today ? "today" : "future";
 
   const occFilter: Record<string, unknown> = { occurrenceDate: dateStr };
+  const taskFilter: Record<string, unknown> = {
+    taskType: "daily",
+    isArchived: false,
+  };
   if (options?.listId) {
     if (!isValidObjectId(options.listId)) {
       throw new BadRequestError("Invalid listId ObjectId");
     }
     occFilter.listId = options.listId;
+    taskFilter.listId = options.listId;
   }
 
-  const occurrences = await TaskOccurrence.find(occFilter)
-    .sort({ createdAt: 1 })
-    .lean();
+  const [occurrences, dailyTasks] = await Promise.all([
+    TaskOccurrence.find(occFilter).sort({ createdAt: 1 }).lean(),
+    Task.find(taskFilter).sort({ position: 1, createdAt: 1 }).lean(),
+  ]);
 
-  const occTaskIds = occurrences.map((o) => o.taskId);
-  const parentTasks =
-    occTaskIds.length > 0
-      ? await Task.find({ _id: { $in: occTaskIds } })
+  const parentMap = new Map<
+    string,
+    {
+      _id: unknown;
+      relatedTaskIds?: unknown[];
+      isArchived: boolean;
+    }
+  >();
+  for (const t of dailyTasks) {
+    parentMap.set(String(t._id), {
+      _id: t._id,
+      relatedTaskIds: t.relatedTaskIds,
+      isArchived: t.isArchived,
+    });
+  }
+
+  const missingParentIds = Array.from(
+    new Set(
+      occurrences
+        .map((o) => String(o.taskId))
+        .filter((tid) => !parentMap.has(tid))
+    )
+  );
+
+  const [extraParents, rules] = await Promise.all([
+    missingParentIds.length > 0
+      ? Task.find({ _id: { $in: missingParentIds } })
           .select("_id relatedTaskIds isArchived")
           .lean()
-      : [];
-  const parentMap = new Map(parentTasks.map((t) => [String(t._id), t]));
+      : Promise.resolve([]),
+    dailyTasks.length > 0
+      ? RecurrenceRule.find({
+          taskId: { $in: dailyTasks.map((t) => t._id) },
+          isActive: true,
+        }).lean()
+      : Promise.resolve([]),
+  ]);
+
+  for (const p of extraParents) {
+    parentMap.set(String(p._id), p);
+  }
 
   const relatedIds = Array.from(
     new Set(
-      parentTasks.flatMap((t) => (t.relatedTaskIds ?? []).map((id) => String(id)))
+      occurrences.flatMap((o) => {
+        const parent = parentMap.get(String(o.taskId));
+        return (parent?.relatedTaskIds ?? []).map((id) => String(id));
+      })
     )
   );
-  const relatedDocs =
+
+  const ruleMap = new Map(rules.map((r) => [String(r.taskId), r]));
+  const matchingActive = dailyTasks
+    .filter((task) => {
+      const rule = ruleMap.get(String(task._id));
+      return rule ? doesRuleMatchDate(rule, dateStr) : false;
+    })
+    .map((task) => ({
+      task,
+      rule: ruleMap.get(String(task._id))!,
+    }));
+
+  const existingTaskIdSet = new Set(occurrences.map((o) => String(o.taskId)));
+  const missingMatches = matchingActive.filter(
+    ({ task }) => !existingTaskIdSet.has(String(task._id))
+  );
+
+  const needMaps = mode === "future" && missingMatches.length > 0;
+  const [relatedDocs, nameMaps] = await Promise.all([
     relatedIds.length > 0
-      ? await Task.find({ _id: { $in: relatedIds } })
+      ? Task.find({ _id: { $in: relatedIds } })
           .select("_id title masteryLevel nextReviewDate listId workspaceId")
           .lean()
-      : [];
+      : Promise.resolve([]),
+    needMaps
+      ? loadWorkspaceAndListNameMaps(missingMatches.map((m) => m.task))
+      : Promise.resolve(null),
+  ]);
+
   const relatedDocMap = new Map(relatedDocs.map((d) => [String(d._id), d]));
 
   const enrichedOccurrences = occurrences
@@ -195,15 +297,6 @@ export async function getDailyView(
       if (ta !== tb) return ta.localeCompare(tb);
       return 0;
     });
-
-  const existingTaskIdSet = new Set(occurrences.map((o) => String(o.taskId)));
-  const matchingActive = await findMatchingActiveDailyTasks(
-    dateStr,
-    options?.listId
-  );
-  const missingMatches = matchingActive.filter(
-    ({ task }) => !existingTaskIdSet.has(String(task._id))
-  );
 
   const pendingTaskIds =
     mode === "today" ? missingMatches.map(({ task }) => String(task._id)) : [];
@@ -230,25 +323,23 @@ export async function getDailyView(
     checklistCount: number;
   }> = [];
 
-  if (mode === "future" && missingMatches.length > 0) {
-    plannedTasks = (
-      await Promise.all(
-        missingMatches.map(async ({ task, rule }) => {
-          const snap = await buildSnapshotForTask(task);
-          return {
-            taskId: task._id,
-            title: snap.title,
-            notes: snap.notes,
-            workspaceName: snap.workspaceName,
-            listName: snap.listName,
-            startTime: snap.startTime,
-            endTime: snap.endTime,
-            frequency: rule.frequency,
-            checklistCount: task.checklistItems.length,
-          };
-        })
-      )
-    ).sort((a, b) => (a.startTime || "99:99").localeCompare(b.startTime || "99:99"));
+  if (mode === "future" && missingMatches.length > 0 && nameMaps) {
+    plannedTasks = missingMatches
+      .map(({ task, rule }) => {
+        const snap = buildSnapshotFromMaps(task, nameMaps.wsMap, nameMaps.listMap);
+        return {
+          taskId: task._id,
+          title: snap.title,
+          notes: snap.notes,
+          workspaceName: snap.workspaceName,
+          listName: snap.listName,
+          startTime: snap.startTime,
+          endTime: snap.endTime,
+          frequency: rule.frequency,
+          checklistCount: task.checklistItems.length,
+        };
+      })
+      .sort((a, b) => (a.startTime || "99:99").localeCompare(b.startTime || "99:99"));
   }
 
   const completedCount = enrichedOccurrences.filter((o) => o.isCompleted).length;
@@ -286,16 +377,75 @@ export async function materializeDailyOccurrences(
 
   await connectDB();
   const matching = await findMatchingActiveDailyTasks(dateStr, options?.listId);
+  if (matching.length === 0) {
+    return { date: dateStr, materializedCount: 0 };
+  }
 
-  const materialized = [];
-  for (const { task } of matching) {
-    const occ = await upsertOccurrenceIdempotent(task, dateStr, false);
-    if (occ) materialized.push(occ);
+  const existingOccs = await TaskOccurrence.find({
+    taskId: { $in: matching.map(({ task }) => task._id) },
+    occurrenceDate: dateStr,
+  })
+    .select("taskId")
+    .lean();
+  const existingSet = new Set(existingOccs.map((o) => String(o.taskId)));
+  const missing = matching.filter(({ task }) => !existingSet.has(String(task._id)));
+
+  if (missing.length > 0) {
+    const { wsMap, listMap } = await loadWorkspaceAndListNameMaps(
+      missing.map(({ task }) => task)
+    );
+    const bulkOps = missing.map(({ task }) => {
+      const taskSnapshot = buildSnapshotFromMaps(task, wsMap, listMap);
+      const checks = task.checklistItems.map((item, idx) => ({
+        checklistItemId: item._id,
+        title: item.title,
+        position: item.position ?? idx,
+        isCompleted: false,
+        completedAt: null,
+      }));
+      return {
+        updateOne: {
+          filter: { taskId: task._id, occurrenceDate: dateStr },
+          update: {
+            $setOnInsert: {
+              taskId: task._id,
+              workspaceId: task.workspaceId,
+              listId: task.listId,
+              occurrenceDate: dateStr,
+              isManualBackfill: false,
+              taskSnapshot,
+              isCompleted: false,
+              completedAt: null,
+              checks,
+              note: "",
+            },
+          },
+          upsert: true,
+        },
+      };
+    });
+
+    try {
+      await TaskOccurrence.bulkWrite(bulkOps, { ordered: false });
+    } catch (err) {
+      const bulkErr = err as {
+        code?: number;
+        writeErrors?: Array<{ code?: number }>;
+      };
+      const allDuplicateKeys =
+        bulkErr?.code === 11000 ||
+        (Array.isArray(bulkErr?.writeErrors) &&
+          bulkErr.writeErrors.length > 0 &&
+          bulkErr.writeErrors.every((we) => we?.code === 11000));
+      if (!allDuplicateKeys) {
+        throw err;
+      }
+    }
   }
 
   return {
     date: dateStr,
-    materializedCount: materialized.length,
+    materializedCount: matching.length,
   };
 }
 

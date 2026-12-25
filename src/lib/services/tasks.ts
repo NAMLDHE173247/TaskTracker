@@ -83,6 +83,7 @@ export async function listTasks(filters: {
   statusId?: string;
   taskType?: "main" | "daily";
   includeArchived?: boolean;
+  compact?: boolean;
 }) {
   await connectDB();
   const query: Record<string, unknown> = filters.includeArchived
@@ -107,6 +108,13 @@ export async function listTasks(filters: {
   }
   if (filters.taskType) {
     query.taskType = filters.taskType;
+  }
+
+  if (filters.compact) {
+    return Task.find(query)
+      .select("_id workspaceId listId title position")
+      .sort({ position: 1, createdAt: 1 })
+      .lean();
   }
 
   const tasks = await Task.find(query)

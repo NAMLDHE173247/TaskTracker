@@ -22,6 +22,7 @@ export async function GET(request: NextRequest) {
       statusId: sp.get("statusId") || undefined,
       taskType,
       includeArchived: sp.get("includeArchived") === "true",
+      compact: sp.get("compact") === "true",
     });
     return NextResponse.json({ tasks });
   } catch (err) {

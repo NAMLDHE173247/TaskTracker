@@ -128,14 +128,10 @@ export function DailyBoard({
 
       try {
         const listParam = scopedListId ? `&listId=${scopedListId}` : "";
-        let res = await fetch(`/api/daily?date=${dateStr}${listParam}`);
-        let payload = (await res.json()) as DailyApiResponse;
+        let res: Response | null = null;
+        let payload: DailyApiResponse | null = null;
 
-        if (
-          res.ok &&
-          payload.mode === "today" &&
-          payload.pendingTaskIds?.length > 0
-        ) {
+        if (dateStr === todayDefault) {
           const matRes = await fetch("/api/daily/materialize", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -148,15 +144,43 @@ export function DailyBoard({
           if (matRes.ok) {
             const matJson = await matRes.json();
             if (matJson.dailyView) {
+              res = matRes;
               payload = matJson.dailyView as DailyApiResponse;
-            } else {
-              res = await fetch(`/api/daily?date=${dateStr}${listParam}`);
-              payload = (await res.json()) as DailyApiResponse;
             }
           }
         }
 
-        if (res.ok) {
+        if (!payload) {
+          res = await fetch(`/api/daily?date=${dateStr}${listParam}`);
+          payload = (await res.json()) as DailyApiResponse;
+
+          if (
+            res.ok &&
+            payload.mode === "today" &&
+            payload.pendingTaskIds?.length > 0
+          ) {
+            const matRes = await fetch("/api/daily/materialize", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                date: dateStr,
+                listId: scopedListId,
+                includeView: true,
+              }),
+            });
+            if (matRes.ok) {
+              const matJson = await matRes.json();
+              if (matJson.dailyView) {
+                payload = matJson.dailyView as DailyApiResponse;
+              } else {
+                res = await fetch(`/api/daily?date=${dateStr}${listParam}`);
+                payload = (await res.json()) as DailyApiResponse;
+              }
+            }
+          }
+        }
+
+        if (res?.ok && payload) {
           applyPayload(dateStr, payload);
         }
       } finally {

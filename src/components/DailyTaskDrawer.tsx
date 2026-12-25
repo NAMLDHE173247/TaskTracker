@@ -41,7 +41,7 @@ export function DailyTaskDrawer({
   useEffect(() => {
     Promise.all([
       fetch(`/api/tasks/${taskId}`).then((r) => r.json()),
-      fetch("/api/tasks?taskType=main").then((r) => r.json()),
+      fetch("/api/tasks?taskType=main&compact=true").then((r) => r.json()),
     ]).then(([tData, mData]) => {
       const t = tData.task as TaskDTO;
       if (t) {
