@@ -9,17 +9,21 @@ function toMinutes(hhmm: string): number {
  */
 export function layoutTimedEvents<T extends { startTime: string | null; endTime: string | null }>(
   events: T[],
-  hourHeight: number
+  hourHeight: number,
+  minHeightPx = 20
 ) {
+  const minVisualMinutes = hourHeight > 0 ? (minHeightPx * 60) / hourHeight : 0;
+
   const items = events
     .filter((e) => Boolean(e.startTime))
     .map((e) => {
       const startM = toMinutes(e.startTime!);
-      const endM = Math.min(1440, e.endTime ? toMinutes(e.endTime) : startM + 35);
-      // A minimum duration here would turn consecutive tasks into overlaps.
-      return { ...e, startM, endM: endM > startM ? endM : Math.min(1440, startM + 35) };
+      const rawEndM = Math.min(1440, e.endTime ? toMinutes(e.endTime) : startM + 35);
+      const endM = rawEndM > startM ? rawEndM : Math.min(1440, startM + 35);
+      const visualEndM = Math.max(endM, startM + minVisualMinutes);
+      return { ...e, startM, endM, visualEndM };
     })
-    .sort((a, b) => a.startM - b.startM || b.endM - a.endM);
+    .sort((a, b) => a.startM - b.startM || b.visualEndM - a.visualEndM);
 
   type Positioned = (typeof items)[number] & { col: number; totalCols: number };
   const positioned: Positioned[] = [];
@@ -46,19 +50,19 @@ export function layoutTimedEvents<T extends { startTime: string | null; endTime:
     let assignedCol = colEnds.findIndex((end) => end <= item.startM);
     if (assignedCol === -1) {
       assignedCol = colEnds.length;
-      colEnds.push(item.endM);
+      colEnds.push(item.visualEndM);
     } else {
-      colEnds[assignedCol] = item.endM;
+      colEnds[assignedCol] = item.visualEndM;
     }
 
     cluster.push({ ...item, col: assignedCol });
-    clusterEnd = Math.max(clusterEnd, item.endM);
+    clusterEnd = Math.max(clusterEnd, item.visualEndM);
   }
   flushCluster();
 
   return positioned.map((item) => ({
     ...item,
-    top: item.startM * hourHeight / 60,
-    height: (item.endM - item.startM) * hourHeight / 60,
+    top: (item.startM * hourHeight) / 60,
+    height: Math.max(minHeightPx, ((item.endM - item.startM) * hourHeight) / 60),
   }));
 }

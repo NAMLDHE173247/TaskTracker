@@ -661,7 +661,9 @@ export function CalendarGrid({
             const isSelected = iso === selectedDate;
             const dayData = daysMap[iso];
             const timedEvents = layoutTimedEvents(
-              buildEventsForDay(dayData, showDeclined, showCompleted), hourHeight
+              buildEventsForDay(dayData, showDeclined, showCompleted),
+              hourHeight,
+              fontSize === "xl" ? 20 : 18
             );
 
             return (
@@ -678,18 +680,18 @@ export function CalendarGrid({
                 {/* Red Current Time Line */}
                 {isToday && (
                   <div
-                    className="pointer-events-none absolute left-0 right-0 z-[5] -translate-y-1/2 flex items-center"
+                    className="pointer-events-none absolute left-0 right-0 z-[15] -translate-y-1/2 flex items-center"
                     style={{ top: `${nowTopPx}px` }}
                   >
-                    <span className="-ml-1 h-2 w-2 rounded-full bg-[#ea4335] shadow" />
-                    <div className="h-[2px] flex-1 bg-[#ea4335]" />
+                    <span className="-ml-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-[#ea4335] ring-2 ring-white dark:ring-[#131314] shadow-sm" />
+                    <div className="h-[2.5px] flex-1 bg-[#ea4335] shadow-[0_0_4px_rgba(234,67,53,0.45)]" />
                   </div>
                 )}
 
                 {/* Event Blocks (with side-by-side overlap layout) */}
                 {timedEvents.map((ev) => {
                   const compact = ev.height < 28;
-                  const gap = ev.height >= 18 ? 2 : 0;
+                  const gap = ev.height >= 20 ? 2 : 0;
                   const leftPct = (ev.col / ev.totalCols) * 100;
                   const widthPct = (1 / ev.totalCols) * 100;
                   const isShort = ev.height < (fontSize === "xl" ? 52 : 44);
