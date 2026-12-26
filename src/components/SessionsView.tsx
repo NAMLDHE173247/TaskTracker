@@ -1,5 +1,10 @@
 "use client";
 
+import { HelpTip } from "./HelpTip";
+
+import dynamic from "next/dynamic";
+import { LoadingPanel } from "./LoadingPanel";
+
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -22,8 +27,9 @@ import type {
   TaskDTO,
   WorkspaceDTO,
 } from "@/types/tracker";
-import { SessionModal } from "./SessionModal";
-import { LearningRecordForm } from "./LearningRecordForm";
+
+const SessionModal = dynamic(() => import("./SessionModal").then((m) => m.SessionModal), { loading: LoadingPanel });
+const LearningRecordForm = dynamic(() => import("./LearningRecordForm").then((m) => m.LearningRecordForm), { loading: LoadingPanel });
 
 interface SessionDetailDTO extends LearningSessionDTO {
   records: LearningRecordDTO[];
@@ -67,6 +73,12 @@ export function SessionsView({
   const [riskFilter, setRiskFilter] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    const timeout = setTimeout(() => setQuery(searchQuery.trim()), 250);
+    return () => clearTimeout(timeout);
+  }, [searchQuery]);
+
   const [sessions, setSessions] = useState<LearningSessionDTO[]>([]);
   const [feedRecords, setFeedRecords] = useState<FeedRecordDTO[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -97,13 +109,12 @@ export function SessionsView({
     if (listFilter) params.set("listId", listFilter);
     if (taskFilter) params.set("taskId", taskFilter);
     if (riskFilter) params.set("forgettingRisk", riskFilter);
-    if (searchQuery.trim()) params.set("q", searchQuery.trim());
+    if (query) params.set("q", query);
     const qs = params.toString() ? `?${params.toString()}` : "";
 
-    const [sRes, rRes, tRes] = await Promise.all([
+    const [sRes, rRes] = await Promise.all([
       fetch(`/api/learning-sessions${qs}`),
       fetch(`/api/learning-records${qs}`),
-      fetch("/api/tasks?taskType=main"),
     ]);
 
     if (sRes.ok) {
@@ -124,6 +135,10 @@ export function SessionsView({
       setFeedRecords(rd.records || []);
     }
 
+  }, [wsFilter, listFilter, taskFilter, riskFilter, query]);
+
+  const loadTasks = useCallback(async () => {
+    const tRes = await fetch("/api/tasks?taskType=main&compact=true");
     if (tRes.ok) {
       const td = await tRes.json();
       const taskItems = (td.tasks || []) as TaskDTO[];
@@ -132,7 +147,11 @@ export function SessionsView({
         setAddRecordTaskId((prev) => prev || taskItems[0]._id);
       }
     }
-  }, [wsFilter, listFilter, taskFilter, riskFilter, searchQuery]);
+  }, []);
+
+  useEffect(() => {
+    loadTasks();
+  }, [loadTasks]);
 
   const loadDetail = useCallback(async (id: string) => {
     const res = await fetch(`/api/learning-sessions/${id}`);
@@ -316,6 +335,7 @@ export function SessionsView({
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#1d1d1f]">
             Nhật ký &amp; Lịch sử học tập
+            <HelpTip label="Nhật ký học tập">Chọn Thêm buổi học để ghi lại thời gian và kết quả chung. Mở buổi học, chọn một chủ đề rồi nhấn Ghi chủ đề để lưu bài tập, lỗi sai và mức hỗ trợ.</HelpTip>
           </h1>
           <p className="text-sm text-[#6e6e73] mt-0.5">
             Theo dõi buổi học, lỗi hay mắc và phân loại rõ ràng theo từng lĩnh vực (Lập trình, Tiếng Anh, Đọc sách...)
@@ -746,6 +766,7 @@ export function SessionsView({
           onClose={() => setShowRecordForm(false)}
           onSaved={() => {
             loadDetail(detail._id);
+            loadTasks();
             loadData();
           }}
         />

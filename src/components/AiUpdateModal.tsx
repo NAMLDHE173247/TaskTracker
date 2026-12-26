@@ -1,5 +1,7 @@
 "use client";
 
+import { HelpTip } from "./HelpTip";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -352,6 +354,7 @@ export function AiUpdateModal({
             <div>
               <h2 className="text-base font-semibold text-[#1d1d1f]">
                 Cập nhật tiến độ bằng Prompt AI
+                <HelpTip label="Cập nhật bằng AI">Sao chép lời nhắc sang công cụ AI bạn dùng. Dán kết quả JSON vào đây, xem trước và kiểm tra các mục sẽ thay đổi trước khi áp dụng.</HelpTip>
               </h2>
               <p className="text-xs text-[#86868b]">
                 Copy prompt cho ChatGPT/Gemini → Dán JSON kết quả vào đây để tự cập nhật Thành thạo, Trạng thái, Checklist, Ngày ôn &amp; Lịch sử

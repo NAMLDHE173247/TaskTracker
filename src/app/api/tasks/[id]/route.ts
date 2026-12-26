@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth/guard";
+import { getTaskDetailBundle } from "@/lib/services/learning";
 import { updateTaskSchema } from "@/lib/domain/validation";
 import { handleRouteError } from "@/lib/services/errors";
 import {
@@ -16,6 +17,9 @@ export async function GET(
   if (denied) return denied;
   try {
     const { id } = await context.params;
+    if (request.nextUrl.searchParams.get("include") === "detail") {
+      return NextResponse.json(await getTaskDetailBundle(id));
+    }
     const task = await getTaskById(id);
     return NextResponse.json({ task });
   } catch (err) {

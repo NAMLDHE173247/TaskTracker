@@ -1,5 +1,6 @@
 "use client";
 
+import { layoutTimedEvents } from "@/lib/domain/calendar-layout";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Edit3, Plus } from "lucide-react";
 import type { DailyOccurrenceDTO } from "@/types/tracker";
@@ -61,6 +62,7 @@ export interface DailyDayPayload {
   }>;
   plannedTasks: Array<{
     taskId: string;
+    listId: string;
     title: string;
     notes: string;
     workspaceName: string;
@@ -85,13 +87,6 @@ interface GridEvent {
   occurrence?: DailyOccurrenceDTO;
 }
 
-interface PositionedEvent extends GridEvent {
-  startM: number;
-  endM: number;
-  col: number;
-  totalCols: number;
-}
-
 const START_HOUR = 0;
 const END_HOUR = 24;
 const WEEKDAY_SUN_FIRST = [
@@ -111,11 +106,6 @@ function parseIsoDate(dateStr: string): Date {
 
 function toIsoDate(dt: Date): string {
   return dt.toISOString().slice(0, 10);
-}
-
-function toMinutes(hhmm: string): number {
-  const [h, m] = hhmm.split(":").map(Number);
-  return h * 60 + m;
 }
 
 function formatShortTime(hhmm: string): string {
@@ -191,59 +181,6 @@ function buildEventsForDay(
   return events;
 }
 
-/**
- * Assigns non-overlapping column indices to concurrent events so overlapping
- * blocks (e.g. 8:00-8:30 and 8:05-9:05) render side-by-side like Google Calendar.
- */
-function layoutTimedEvents(events: GridEvent[]): PositionedEvent[] {
-  const items = events
-    .filter((e) => Boolean(e.startTime))
-    .map((e) => {
-      const startM = toMinutes(e.startTime!);
-      const endM = e.endTime
-        ? Math.max(toMinutes(e.endTime), startM + 25)
-        : startM + 35;
-      return { ...e, startM, endM };
-    })
-    .sort((a, b) => a.startM - b.startM || b.endM - a.endM);
-
-  const positioned: PositionedEvent[] = [];
-  let cluster: Array<(typeof items)[number] & { col: number }> = [];
-  let clusterEnd = -1;
-
-  function flushCluster() {
-    if (cluster.length === 0) return;
-    const totalCols = Math.max(...cluster.map((c) => c.col)) + 1;
-    for (const c of cluster) {
-      positioned.push({ ...c, totalCols });
-    }
-    cluster = [];
-    clusterEnd = -1;
-  }
-
-  const colEnds: number[] = [];
-  for (const item of items) {
-    if (cluster.length > 0 && item.startM >= clusterEnd) {
-      flushCluster();
-      colEnds.length = 0;
-    }
-
-    let assignedCol = colEnds.findIndex((end) => end <= item.startM);
-    if (assignedCol === -1) {
-      assignedCol = colEnds.length;
-      colEnds.push(item.endM);
-    } else {
-      colEnds[assignedCol] = item.endM;
-    }
-
-    cluster.push({ ...item, col: assignedCol });
-    clusterEnd = Math.max(clusterEnd, item.endM);
-  }
-  flushCluster();
-
-  return positioned;
-}
-
 export function CalendarGrid({
   granularity,
   fontSize = "md",
@@ -274,7 +211,7 @@ export function CalendarGrid({
   onSelectDate: (dateStr: string) => void;
   onSwitchToDay: (dateStr: string) => void;
   onToggleOccurrence: (occ: DailyOccurrenceDTO) => void;
-  onEditTask: (taskId: string) => void;
+  onEditTask: (taskId: string, date: string) => void;
   onBackfillTask: (taskId: string, dateStr: string) => void;
 }) {
   const fs = FONT_SIZE_CONFIG[fontSize];
@@ -495,7 +432,7 @@ export function CalendarGrid({
                         } else if (ev.isDeclined) {
                           onBackfillTask(ev.taskId, iso);
                         } else {
-                          onEditTask(ev.taskId);
+                          onEditTask(ev.taskId, iso);
                         }
                       }}
                       className={`w-full flex items-center gap-1.5 rounded px-1 py-[1px] text-left ${fs.monthText} leading-tight hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition ${
@@ -552,6 +489,7 @@ export function CalendarGrid({
     { length: END_HOUR - START_HOUR },
     (_, i) => START_HOUR + i
   );
+  const minWidth = 64 + visibleDates.length * 154;
   const nowTopPx = (nowMinutes / 60) * hourHeight;
 
   return (
@@ -559,11 +497,12 @@ export function CalendarGrid({
       {/* Unified Scroll Container so header & body columns align 100% with scrollbar */}
       <div
         ref={scrollRef}
-        className="relative overflow-y-auto max-h-[calc(100vh-115px)] bg-transparent dark:bg-[#131314]"
+        className="relative overflow-auto max-h-[calc(100dvh-115px)] bg-transparent dark:bg-[#131314]"
       >
+        <div style={{ minWidth }}>
         {/* Sticky Column Headers */}
         <div className="sticky top-0 z-30 flex border-b border-black/15 dark:border-white/15 bg-[#f8f9fa] dark:bg-[#18191b]">
-          <div className="w-16 shrink-0 flex items-end justify-center pb-1.5 text-[10px] font-medium text-[#86868b] dark:text-[#9aa0a6] border-r border-black/15 dark:border-white/15">
+          <div className="sticky left-0 z-10 bg-[#f8f9fa] dark:bg-[#18191b] w-16 shrink-0 flex items-end justify-center pb-1.5 text-[10px] font-medium text-[#86868b] dark:text-[#9aa0a6] border-r border-black/15 dark:border-white/15">
             GMT+7
           </div>
           <div
@@ -627,7 +566,7 @@ export function CalendarGrid({
 
                 {/* Unscheduled / All-day strip */}
                 {allDayEvents.length > 0 && (
-                  <div className="px-1 pb-1 space-y-0.5 border-t border-black/[0.04] dark:border-white/[0.06] pt-1">
+                  <div className="max-h-[min(24dvh,7rem)] overflow-y-auto px-1 pb-1 space-y-0.5 border-t border-black/[0.04] dark:border-white/[0.06] pt-1">
                     {allDayEvents.map((ev) => (
                       <div
                         key={ev.id}
@@ -661,7 +600,7 @@ export function CalendarGrid({
                         )}
                         <button
                           type="button"
-                          onClick={() => onEditTask(ev.taskId)}
+                          onClick={() => onEditTask(ev.taskId, iso)}
                           className="truncate text-left flex-1"
                         >
                           {ev.title}
@@ -680,7 +619,7 @@ export function CalendarGrid({
         <div className="flex">
         {/* Left Hour Labels */}
         <div
-          className="w-16 shrink-0 border-r border-black/15 dark:border-white/15 select-none"
+          className="sticky left-0 z-20 bg-white dark:bg-[#131314] w-16 shrink-0 border-r border-black/15 dark:border-white/15 select-none"
           style={{ height: `${hours.length * hourHeight}px` }}
         >
           {hours.map((h) => (
@@ -722,7 +661,7 @@ export function CalendarGrid({
             const isSelected = iso === selectedDate;
             const dayData = daysMap[iso];
             const timedEvents = layoutTimedEvents(
-              buildEventsForDay(dayData, showDeclined, showCompleted)
+              buildEventsForDay(dayData, showDeclined, showCompleted), hourHeight
             );
 
             return (
@@ -739,24 +678,21 @@ export function CalendarGrid({
                 {/* Red Current Time Line */}
                 {isToday && (
                   <div
-                    className="pointer-events-none absolute left-0 right-0 z-20 flex items-center"
+                    className="pointer-events-none absolute left-0 right-0 z-[5] -translate-y-1/2 flex items-center"
                     style={{ top: `${nowTopPx}px` }}
                   >
-                    <span className="-ml-1.5 h-2.5 w-2.5 rounded-full bg-[#ea4335] shadow" />
+                    <span className="-ml-1 h-2 w-2 rounded-full bg-[#ea4335] shadow" />
                     <div className="h-[2px] flex-1 bg-[#ea4335]" />
                   </div>
                 )}
 
                 {/* Event Blocks (with side-by-side overlap layout) */}
                 {timedEvents.map((ev) => {
-                  const topPx = (ev.startM / 60) * hourHeight;
-                  const heightPx = Math.max(
-                    ((ev.endM - ev.startM) / 60) * hourHeight,
-                    22
-                  );
+                  const compact = ev.height < 28;
+                  const gap = ev.height >= 18 ? 2 : 0;
                   const leftPct = (ev.col / ev.totalCols) * 100;
                   const widthPct = (1 / ev.totalCols) * 100;
-                  const isShort = heightPx < 42;
+                  const isShort = ev.height < (fontSize === "xl" ? 52 : 44);
 
                   const timeLabel = ev.endTime
                     ? `${formatShortTime(ev.startTime!)} – ${formatShortTime(ev.endTime)}`
@@ -766,12 +702,13 @@ export function CalendarGrid({
                     <div
                       key={ev.id}
                       style={{
-                        top: `${topPx + 1}px`,
-                        height: `${heightPx - 2}px`,
+                        top: ev.top + gap / 2,
+                        height: ev.height - gap,
                         left: `calc(${leftPct}% + 2px)`,
                         width: `calc(${widthPct}% - 4px)`,
                       }}
-                      className={`group absolute z-10 rounded-md px-2 py-1 ${fs.eventText} leading-tight overflow-hidden flex flex-col justify-start transition border ${
+                      title={`${ev.title} · ${timeLabel}`}
+                      className={`group absolute z-10 rounded-md px-1.5 leading-tight overflow-hidden flex flex-col transition border ${compact ? "justify-center text-[11px]" : "py-1 " + fs.eventText} ${
                         ev.isCompleted
                           ? "bg-[#34c759]/25 dark:bg-[#2ea043]/30 text-[#1d7a34] dark:text-[#aff5b4] border-[#34c759]/60"
                           : ev.isPlanned
@@ -779,7 +716,7 @@ export function CalendarGrid({
                             : "bg-[#4b9cd3] dark:bg-[#5294cf] text-[#0b192c] dark:text-[#0d1117] border-black/25 dark:border-[#131314]/80 hover:brightness-105"
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-1 min-w-0">
+                      <div className="flex items-center justify-between gap-1 min-w-0 shrink-0">
                         <div className="flex items-center gap-1 min-w-0 flex-1">
                           {ev.occurrence && (
                             <button
@@ -788,7 +725,7 @@ export function CalendarGrid({
                                 e.stopPropagation();
                                 onToggleOccurrence(ev.occurrence!);
                               }}
-                              className={`h-3.5 w-3.5 shrink-0 rounded-full border flex items-center justify-center transition ${
+                              className={`${compact ? "size-3" : "size-3.5"} shrink-0 rounded-full border flex items-center justify-center transition ${
                                 ev.isCompleted
                                   ? "bg-[#34c759] border-[#34c759] text-white"
                                   : "border-current/40 hover:bg-black/10"
@@ -806,19 +743,20 @@ export function CalendarGrid({
                           )}
                           <button
                             type="button"
-                            onClick={() => onEditTask(ev.taskId)}
-                            className={`truncate font-semibold text-left ${
+                            onClick={() => onEditTask(ev.taskId, iso)}
+                            title={`${ev.title} · ${timeLabel}`}
+                            className={`min-w-0 flex-1 truncate font-semibold text-left ${
                               ev.isCompleted ? "line-through opacity-80" : ""
                             }`}
                           >
                             {ev.title}
-                            {isShort ? `, ${formatShortTime(ev.startTime!)}` : ""}
+                            {isShort && <span className="ml-1 font-medium opacity-85">{ev.startTime}{ev.endTime ? "–" + ev.endTime : ""}</span>}
                           </button>
                         </div>
                         <button
                           type="button"
-                          onClick={() => onEditTask(ev.taskId)}
-                          className="opacity-0 group-hover:opacity-100 shrink-0 rounded p-0.5 hover:bg-black/10"
+                          onClick={() => onEditTask(ev.taskId, iso)}
+                          className="hidden group-hover:block group-focus-within:block shrink-0 rounded hover:bg-black/10"
                           title="Chỉnh sửa"
                         >
                           <Edit3 className="h-3 w-3" />
@@ -838,6 +776,7 @@ export function CalendarGrid({
               </div>
             );
           })}
+        </div>
         </div>
       </div>
       </div>

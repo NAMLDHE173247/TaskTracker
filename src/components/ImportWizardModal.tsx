@@ -1,5 +1,7 @@
 "use client";
 
+import { HelpTip } from "./HelpTip";
+
 import { useRef, useState } from "react";
 import {
   Check,
@@ -522,6 +524,7 @@ export function ImportWizardModal({
             <div>
               <h2 className="text-base font-semibold text-[#1d1d1f]">
                 Import từ Google Sheets / CSV / TSV
+                <HelpTip label="Nhập dữ liệu">Dán bảng tính gồm cả hàng tiêu đề. Ghép từng cột với trường tương ứng, kiểm tra các dòng trùng và các lỗi trong bản xem trước trước khi nhập.</HelpTip>
               </h2>
               <p className="text-xs text-[#86868b]">
                 Giữ nguyên dữ liệu gốc, tự phát hiện trùng lặp và tạo Custom Field nếu cần

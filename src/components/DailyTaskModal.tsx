@@ -1,5 +1,7 @@
 "use client";
 
+import { HelpTip } from "./HelpTip";
+
 import { useEffect, useState } from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import type { ListDTO, TaskDTO, WorkspaceDTO } from "@/types/tracker";
@@ -76,6 +78,14 @@ export function DailyTaskModal({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    if (startTime && endTime && startTime >= endTime) {
+      setError("Giờ kết thúc phải sau giờ bắt đầu.");
+      return;
+    }
+    if (frequency === "weekly" && !daysOfWeek.length) {
+      setError("Chọn ít nhất một thứ trong tuần.");
+      return;
+    }
     setSaving(true);
     try {
       const res = await fetch("/api/tasks", {
@@ -120,6 +130,7 @@ export function DailyTaskModal({
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-base font-semibold text-[#1d1d1f]">
             Thêm Daily Task
+            <HelpTip label="Lịch lặp">Chọn ngày bắt đầu và tần suất. Nếu chọn lặp theo tuần, hãy chọn cả các thứ cần thực hiện. Mỗi ngày có một checklist và ghi chú riêng.</HelpTip>
           </h2>
           <button
             onClick={onClose}

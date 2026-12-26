@@ -1,5 +1,10 @@
 "use client";
 
+import { HelpTip } from "./HelpTip";
+
+import dynamic from "next/dynamic";
+import { LoadingPanel } from "./LoadingPanel";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -37,12 +42,13 @@ import type {
   WorkspaceDTO,
 } from "@/types/tracker";
 import type { TodaySummary } from "./ShellContext";
-import { DailyBoard } from "./DailyBoard";
-import { NewTaskModal } from "./NewTaskModal";
-import { ViewColumnsModal } from "./ViewColumnsModal";
-import { CustomFieldModal } from "./CustomFieldModal";
-import { ImportWizardModal } from "./ImportWizardModal";
-import { AiUpdateModal } from "./AiUpdateModal";
+
+const DailyBoard = dynamic(() => import("./DailyBoard").then((m) => m.DailyBoard), { loading: LoadingPanel });
+const NewTaskModal = dynamic(() => import("./NewTaskModal").then((m) => m.NewTaskModal), { loading: LoadingPanel });
+const ViewColumnsModal = dynamic(() => import("./ViewColumnsModal").then((m) => m.ViewColumnsModal), { loading: LoadingPanel });
+const CustomFieldModal = dynamic(() => import("./CustomFieldModal").then((m) => m.CustomFieldModal), { loading: LoadingPanel });
+const ImportWizardModal = dynamic(() => import("./ImportWizardModal").then((m) => m.ImportWizardModal), { loading: LoadingPanel });
+const AiUpdateModal = dynamic(() => import("./AiUpdateModal").then((m) => m.AiUpdateModal), { loading: LoadingPanel });
 
 const BUILTIN_HEADERS: Record<string, string> = {
   title: "Nội dung học",
@@ -218,6 +224,8 @@ export function ListTasksView({
     }
   }
 
+  const shellList = lists.find((l) => l._id === listId);
+  const isDaily = shellList?.defaultView === "daily";
   const loadListData = useCallback(async () => {
     const res = await fetch(
       `/api/lists/${listId}/bundle?includeArchived=${showArchived}`
@@ -240,10 +248,9 @@ export function ListTasksView({
   }, [listId, showArchived]);
 
   useEffect(() => {
-    loadListData();
-  }, [loadListData]);
+    if (!isDaily) loadListData();
+  }, [isDaily, loadListData]);
 
-  const shellList = lists.find((l) => l._id === listId);
   const resolvedList = list || shellList || null;
 
   if (!resolvedList) {
@@ -257,6 +264,7 @@ export function ListTasksView({
   if (resolvedList.defaultView === "daily") {
     return (
       <DailyBoard
+        key={resolvedList._id}
         workspaces={workspaces}
         lists={lists}
         masteryLevels={masteryLevels}
@@ -291,21 +299,17 @@ export function ListTasksView({
     ? tasks.filter((t) => t.statusId === statusFilter)
     : tasks;
 
-  const groupedSections: Array<{
-    group: GroupDTO | null;
-    items: TaskDTO[];
-  }> = [
-    ...groups.map((g) => ({
-      group: g,
-      items: filteredTasks.filter((t) => t.groupId === g._id),
-    })),
-    {
-      group: null,
-      items: filteredTasks.filter(
-        (t) => !t.groupId || !groupMap.has(t.groupId)
-      ),
-    },
-  ].filter((sec) => sec.group !== null || sec.items.length > 0);
+  const byGroup = new Map<string, TaskDTO[]>();
+  for (const task of filteredTasks) {
+    const key = task.groupId && groupMap.has(task.groupId) ? task.groupId : "";
+    const items = byGroup.get(key) ?? [];
+    items.push(task);
+    byGroup.set(key, items);
+  }
+  const groupedSections = [
+    ...groups.map((group) => ({ group, items: byGroup.get(group._id) ?? [] })),
+    ...(byGroup.has("") ? [{ group: null, items: byGroup.get("")! }] : []),
+  ];
 
   async function handleQuickStatusChange(taskId: string, nextStatusId: string) {
     const prevTasks = tasks;
@@ -319,9 +323,7 @@ export function ListTasksView({
     });
     if (!res.ok) {
       setTasks(prevTasks);
-      return;
     }
-    loadListData();
   }
 
   async function handleRestoreTask(taskId: string) {
@@ -578,6 +580,7 @@ export function ListTasksView({
           </p>
           <h1 className="text-2xl font-bold tracking-tight text-[#1d1d1f]">
             {list.name}
+            <HelpTip label="Bảng tiến độ">Nhấn vào một dòng để mở chi tiết. Đổi trạng thái ngay trên bảng để lưu nhanh. Dùng Cột để chọn thông tin hiển thị hoặc Import để nhập nhiều mục từ bảng tính.</HelpTip>
           </h1>
         </div>
 

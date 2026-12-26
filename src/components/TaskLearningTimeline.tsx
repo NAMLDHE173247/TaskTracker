@@ -1,9 +1,13 @@
 "use client";
 
+import dynamic from "next/dynamic";
+import { LoadingPanel } from "./LoadingPanel";
+
 import { useState } from "react";
 import { Calendar, CheckCircle2, Code2, HelpCircle, Plus, ShieldCheck } from "lucide-react";
 import type { LearningRecordDTO, MasteryLevelDTO } from "@/types/tracker";
-import { LearningRecordForm } from "./LearningRecordForm";
+
+const LearningRecordForm = dynamic(() => import("./LearningRecordForm").then((m) => m.LearningRecordForm), { loading: LoadingPanel });
 
 const ASSISTANCE_LABELS: Record<string, string> = {
   none: "Độc lập (không gợi ý)",

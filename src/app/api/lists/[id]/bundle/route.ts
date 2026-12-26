@@ -20,10 +20,11 @@ export async function GET(
     const includeArchived =
       request.nextUrl.searchParams.get("includeArchived") === "true";
 
-    const list = await getListById(id);
-    const [groups, statuses, tasks, customFields, views] = await Promise.all([
+    const listPromise = getListById(id);
+    const [list, groups, statuses, tasks, customFields, views] = await Promise.all([
+      listPromise,
       listGroups(id),
-      listStatuses(String(list.workspaceId)),
+      listPromise.then((item) => listStatuses(String(item.workspaceId))),
       listTasks({
         listId: id,
         taskType: "main",

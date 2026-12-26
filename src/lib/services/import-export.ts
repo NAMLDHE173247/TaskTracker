@@ -1,3 +1,4 @@
+import { DailyDraft } from "@/lib/db/models/DailyDraft";
 import { connectDB, withTransaction } from "@/lib/db/mongoose";
 import {
   CustomField,
@@ -524,6 +525,7 @@ export async function exportFullJson() {
     tasks,
     recurrenceRules,
     taskOccurrences,
+    dailyDrafts,
     learningSessions,
     learningRecords,
   ] = await Promise.all([
@@ -537,6 +539,7 @@ export async function exportFullJson() {
     Task.find().select("-__v").lean(),
     RecurrenceRule.find().select("-__v").lean(),
     TaskOccurrence.find().select("-__v").lean(),
+    DailyDraft.find().lean(),
     LearningSession.find().select("-__v").lean(),
     LearningRecord.find().select("-__v").lean(),
   ]);
@@ -555,6 +558,7 @@ export async function exportFullJson() {
       tasks,
       recurrenceRules,
       taskOccurrences,
+      dailyDrafts,
       learningSessions,
       learningRecords,
     },

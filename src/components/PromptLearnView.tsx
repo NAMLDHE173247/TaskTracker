@@ -1,5 +1,10 @@
 "use client";
 
+import { HelpTip } from "./HelpTip";
+
+import dynamic from "next/dynamic";
+import { LoadingPanel } from "./LoadingPanel";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Bot,
@@ -15,7 +20,8 @@ import {
 } from "lucide-react";
 import type { ListDTO, TaskDTO, WorkspaceDTO } from "@/types/tracker";
 import { DEFAULT_STEP3_TSV } from "@/lib/domain/default-prompts";
-import { AiUpdateModal } from "./AiUpdateModal";
+
+const AiUpdateModal = dynamic(() => import("./AiUpdateModal").then((m) => m.AiUpdateModal), { loading: LoadingPanel });
 
 interface PromptTemplateDTO {
   _id: string;
@@ -128,7 +134,7 @@ export function PromptLearnView({
   const loadListContext = useCallback(async (listId: string) => {
     if (!listId) return;
     const [tRes, sumRes, aiRes] = await Promise.all([
-      fetch(`/api/tasks?listId=${listId}&taskType=main`),
+      fetch(`/api/tasks?listId=${listId}&taskType=main&compact=true`),
       fetch(`/api/export/summary?listId=${listId}`),
       fetch(`/api/ai-update/prompt?listId=${listId}`),
     ]);
@@ -247,6 +253,7 @@ export function PromptLearnView({
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#1d1d1f]">
             Prompt Learn
+            <HelpTip label="Prompt Learn">Chọn danh sách và chủ đề, rồi sao chép lời nhắc bắt đầu vào cuộc trò chuyện với AI. Cuối buổi, dùng lời nhắc kết thúc để tổng hợp kết quả và kiểm tra trước khi cập nhật.</HelpTip>
           </h1>
           <p className="text-sm text-[#6e6e73] mt-0.5">
             Bộ prompt linh hoạt gắn trực tiếp với tiến độ &amp; nhật ký của bạn trong TaskTracker

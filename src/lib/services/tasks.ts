@@ -112,7 +112,7 @@ export async function listTasks(filters: {
 
   if (filters.compact) {
     return Task.find(query)
-      .select("_id workspaceId listId title position")
+      .select("_id workspaceId listId title position masteryLevel")
       .sort({ position: 1, createdAt: 1 })
       .lean();
   }
@@ -124,17 +124,23 @@ export async function listTasks(filters: {
   if (tasks.length === 0) return [];
 
   const taskIds = tasks.map((t) => t._id);
-  const latestRecords = await LearningRecord.aggregate([
-    { $match: { taskId: { $in: taskIds }, isArchived: false } },
-    { $sort: { createdAt: -1 } },
-    {
-      $group: {
-        _id: "$taskId",
-        results: { $first: "$results" },
-        activities: { $first: "$activities" },
-        createdAt: { $first: "$createdAt" },
+  const dailyIds = tasks.filter((t) => t.taskType === "daily").map((t) => t._id);
+  const [latestRecords, rules] = await Promise.all([
+    LearningRecord.aggregate([
+      { $match: { taskId: { $in: taskIds }, isArchived: false } },
+      { $sort: { createdAt: -1 } },
+      {
+        $group: {
+          _id: "$taskId",
+          results: { $first: "$results" },
+          activities: { $first: "$activities" },
+          createdAt: { $first: "$createdAt" },
+        },
       },
-    },
+    ]),
+    dailyIds.length
+      ? RecurrenceRule.find({ taskId: { $in: dailyIds } }).lean()
+      : [],
   ]);
   const latestMap = new Map(
     latestRecords.map((r) => [
@@ -143,9 +149,6 @@ export async function listTasks(filters: {
     ])
   );
 
-  const rules = await RecurrenceRule.find({
-    taskId: { $in: taskIds },
-  }).lean();
   const ruleMap = new Map(rules.map((r) => [String(r.taskId), r]));
 
   return tasks.map((task) => ({

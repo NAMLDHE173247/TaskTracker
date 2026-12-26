@@ -1,3 +1,4 @@
+import type { ScheduleFields } from "@/lib/domain/schedule";
 import mongoose, { Schema, type Document, type Model, type Types } from "mongoose";
 
 export interface IRecurrenceRule extends Document {
@@ -7,6 +8,7 @@ export interface IRecurrenceRule extends Document {
   daysOfWeek: number[];
   startDate: string;
   endDate: string | null;
+  overrides?: Record<string, Partial<ScheduleFields>>;
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -25,6 +27,7 @@ const RecurrenceRuleSchema = new Schema<IRecurrenceRule>(
     daysOfWeek: { type: [Number], default: [] },
     startDate: { type: String, required: true },
     endDate: { type: String, default: null },
+    overrides: { type: Schema.Types.Mixed, default: undefined },
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true, collection: "recurrence_rules" }

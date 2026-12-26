@@ -33,17 +33,28 @@ export function DailyTaskDrawer({
   const [frequency, setFrequency] = useState<"daily" | "weekly" | "once">(
     "daily"
   );
-  const [interval, setInterval] = useState(1);
+  const [interval, setInterval] = useState("1");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [error, setError] = useState("");
   const [daysOfWeek, setDaysOfWeek] = useState<number[]>([]);
   const [isActive, setIsActive] = useState(true);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function load(url: string) {
+      const res = await fetch(url, { signal });
+      if (!res.ok) throw new Error("Load failed");
+      return res.json();
+    }
     Promise.all([
-      fetch(`/api/tasks/${taskId}`).then((r) => r.json()),
-      fetch("/api/tasks?taskType=main&compact=true").then((r) => r.json()),
+      load(`/api/tasks/${taskId}`),
+      load("/api/tasks?taskType=main&compact=true"),
     ]).then(([tData, mData]) => {
       const t = tData.task as TaskDTO;
+      if (signal.aborted) return;
       if (t) {
         setTask(t);
         setTitle(t.title);
@@ -53,16 +64,35 @@ export function DailyTaskDrawer({
         setRelatedTaskId(t.relatedTaskIds?.[0] || "");
         if (t.recurrence) {
           setFrequency(t.recurrence.frequency);
-          setInterval(t.recurrence.interval);
+          setInterval(String(t.recurrence.interval));
+          setStartDate(t.recurrence.startDate);
+          setEndDate(t.recurrence.endDate || "");
           setDaysOfWeek(t.recurrence.daysOfWeek || []);
           setIsActive(t.recurrence.isActive);
         }
       }
       setMainTasks(mData.tasks || []);
+    }).catch(() => {
+      if (!signal.aborted) setError("Không tải được thông tin công việc.");
     });
+    return () => controller.abort();
   }, [taskId]);
 
   async function handleSave() {
+    setError("");
+    if (!title.trim()) return setError("Vui lòng nhập tên công việc.");
+    if (startTime && endTime && startTime >= endTime) {
+      return setError("Giờ kết thúc phải sau giờ bắt đầu.");
+    }
+    if (!startDate || (frequency !== "once" && endDate && endDate < startDate)) {
+      return setError("Kiểm tra ngày bắt đầu và ngày kết thúc.");
+    }
+    if (frequency === "weekly" && !daysOfWeek.length && isActive) {
+      return setError("Chọn ít nhất một thứ trong tuần.");
+    }
+    if (frequency !== "once" && (!Number.isInteger(+interval) || +interval < 1 || +interval > 365)) {
+      return setError("Chu kỳ phải là số nguyên từ 1 đến 365.");
+    }
     setSaving(true);
     try {
       const res = await fetch(`/api/tasks/${taskId}`, {
@@ -76,7 +106,9 @@ export function DailyTaskDrawer({
           relatedTaskIds: relatedTaskId ? [relatedTaskId] : [],
           recurrence: {
             frequency,
-            interval,
+            interval: frequency === "once" ? 1 : Number(interval),
+            startDate,
+            endDate: frequency === "once" ? null : endDate || null,
             daysOfWeek: frequency === "weekly" ? daysOfWeek : [],
             isActive,
           },
@@ -85,7 +117,11 @@ export function DailyTaskDrawer({
       if (res.ok) {
         onUpdated();
         onClose();
+      } else {
+        setError("Không lưu được thay đổi. Hãy kiểm tra thông tin và thử lại.");
       }
+    } catch {
+      setError("Không kết nối được máy chủ. Vui lòng thử lại.");
     } finally {
       setSaving(false);
     }
@@ -101,7 +137,8 @@ export function DailyTaskDrawer({
     return (
       <div className="fixed inset-0 z-50 flex justify-end bg-black/20 backdrop-blur-[2px]">
         <div className="h-full w-full max-w-md mac-glass p-6">
-          Đang tải...
+          {error || "Đang tải…"}
+          <button type="button" className="ml-3 underline" onClick={onClose}>Đóng</button>
         </div>
       </div>
     );
@@ -109,17 +146,18 @@ export function DailyTaskDrawer({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/20 backdrop-blur-[2px]">
-      <div className="flex h-full w-full max-w-md flex-col bg-white shadow-2xl border-l border-black/[0.07]">
-        <div className="flex items-center justify-between border-b border-black/[0.06] px-5 py-4 mac-glass">
+      <div role="dialog" aria-label="Chỉnh sửa lịch lặp" className="flex h-dvh w-full max-w-md flex-col bg-white shadow-2xl border-l border-black/[0.07]">
+        <div className="flex shrink-0 items-center justify-between border-b border-black/[0.06] px-5 py-4 mac-glass">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[#86868b]">
-              Chỉnh sửa Daily Template
+              Chỉnh sửa lịch lặp
             </p>
-            <h2 className="text-sm font-semibold text-[#1d1d1f]">
+            <h2 className="break-words text-sm font-semibold text-[#1d1d1f]">
               {task.title}
             </h2>
           </div>
           <button
+            aria-label="Đóng"
             onClick={onClose}
             className="rounded-full p-1.5 text-[#86868b] hover:bg-black/5"
           >
@@ -127,9 +165,9 @@ export function DailyTaskDrawer({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          <div className="rounded-2xl bg-[#007aff]/8 px-3.5 py-2.5 text-xs text-[#005bb5]">
-            Lưu ý: Sửa tên hoặc lịch lặp tại đây chỉ áp dụng cho các ngày tiếp theo, không làm sai lệch lịch sử các ngày đã lưu.
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 space-y-4">
+          <div className="rounded-2xl bg-[#007aff]/8 px-3.5 py-2.5 text-xs text-[#005bb5] dark:text-blue-300">
+            Thay đổi áp dụng cho những lần tiếp theo. Các ngày đã ghi nhận, kể cả hôm nay, vẫn giữ tên và giờ cũ.
           </div>
 
           <div>
@@ -209,7 +247,7 @@ export function DailyTaskDrawer({
                   checked={isActive}
                   onChange={(e) => setIsActive(e.target.checked)}
                 />
-                Đang bật
+                {isActive ? "Đang bật" : "Đã tắt"}
               </label>
             </div>
 
@@ -218,6 +256,7 @@ export function DailyTaskDrawer({
                 <button
                   key={f}
                   type="button"
+                  aria-pressed={frequency === f}
                   onClick={() => setFrequency(f)}
                   className={`rounded-lg py-1.5 text-xs font-medium ${
                     frequency === f
@@ -234,6 +273,48 @@ export function DailyTaskDrawer({
               ))}
             </div>
 
+            <div className="grid grid-cols-2 gap-2.5 text-xs font-medium">
+              <label className="min-w-0">
+                {frequency === "once" ? "Ngày thực hiện" : "Ngày bắt đầu"}
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="mt-1 block w-full min-w-0 rounded-xl border border-black/10 bg-white px-2 py-2"
+                />
+              </label>
+              {frequency !== "once" && (
+                <label className="min-w-0">
+                  Ngày kết thúc
+                  <input
+                    type="date"
+                    value={endDate}
+                    min={startDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    className="mt-1 block w-full min-w-0 rounded-xl border border-black/10 bg-white px-2 py-2"
+                  />
+                </label>
+              )}
+            </div>
+            {frequency !== "once" && (
+              <>
+                <p className="text-[11px] text-[var(--text-secondary)]">
+                  Để trống ngày kết thúc nếu muốn lặp vô thời hạn.
+                </p>
+                <label className="flex items-center gap-2 text-xs font-medium">
+                  Lặp mỗi
+                  <input
+                    type="number"
+                    min={1}
+                    max={365}
+                    value={interval}
+                    onChange={(e) => setInterval(e.target.value)}
+                    className="w-20 rounded-xl border border-black/10 bg-white px-2.5 py-1.5"
+                  />
+                  {frequency === "weekly" ? "tuần" : "ngày"}
+                </label>
+              </>
+            )}
             {frequency === "weekly" && (
               <div className="flex flex-wrap gap-1.5">
                 {WEEKDAYS.map((wd) => {
@@ -241,6 +322,7 @@ export function DailyTaskDrawer({
                   return (
                     <button
                       key={wd.val}
+                      aria-pressed={active}
                       type="button"
                       onClick={() =>
                         setDaysOfWeek((prev) =>
@@ -264,7 +346,8 @@ export function DailyTaskDrawer({
           </div>
         </div>
 
-        <div className="flex items-center justify-between border-t border-black/[0.06] px-5 py-3.5">
+        {error && <p role="alert" className="px-5 py-2 text-xs text-red-500">{error}</p>}
+        <div className="flex shrink-0 items-center justify-between border-t border-black/[0.06] px-5 py-3.5">
           <button
             type="button"
             onClick={handleArchive}

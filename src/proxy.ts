@@ -10,7 +10,7 @@ function getSafeNextPath(nextParam: string | null): string {
   return nextParam;
 }
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
 
   if (

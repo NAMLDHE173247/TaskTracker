@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth/guard";
-import { TaskOccurrence } from "@/lib/db/models";
+import { getDailySummaries } from "@/lib/services/daily";
 import { connectDB } from "@/lib/db/mongoose";
 import { getTodayDateString } from "@/lib/domain/dates";
 import { handleRouteError } from "@/lib/services/errors";
@@ -16,26 +16,19 @@ export async function GET(request: NextRequest) {
   try {
     await connectDB();
     const today = getTodayDateString();
-    const [workspaces, lists, masteryLevels, totalCount, completedCount] =
+    const [workspaces, lists, masteryLevels, counts] =
       await Promise.all([
         listWorkspaces(true),
         listLists({ includeArchived: true }),
         listMasteryLevels(),
-        TaskOccurrence.countDocuments({ occurrenceDate: today }),
-        TaskOccurrence.countDocuments({
-          occurrenceDate: today,
-          isCompleted: true,
-        }),
+        getDailySummaries(today, today),
       ]);
 
     return NextResponse.json({
       workspaces,
       lists,
       masteryLevels,
-      todaySummary: {
-        completedCount,
-        totalCount,
-      },
+      todaySummary: counts[today] ?? { completedCount: 0, totalCount: 0 },
     });
   } catch (err) {
     return handleRouteError(err);

@@ -1,5 +1,10 @@
 "use client";
 
+import { HelpTip } from "./HelpTip";
+
+import dynamic from "next/dynamic";
+import { LoadingPanel } from "./LoadingPanel";
+
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -24,7 +29,8 @@ import type {
   WorkspaceDTO,
 } from "@/types/tracker";
 import { TaskLearningTimeline } from "./TaskLearningTimeline";
-import { AiUpdateModal } from "./AiUpdateModal";
+
+const AiUpdateModal = dynamic(() => import("./AiUpdateModal").then((m) => m.AiUpdateModal), { loading: LoadingPanel });
 
 export function TaskDetailPageView({
   taskId,
@@ -68,14 +74,12 @@ export function TaskDetailPageView({
   const [showAiUpdate, setShowAiUpdate] = useState(false);
 
   const loadAll = useCallback(async () => {
-    const [tRes, hRes] = await Promise.all([
-      fetch(`/api/tasks/${taskId}`),
-      fetch(`/api/tasks/${taskId}/learning-history`),
-    ]);
-
-    if (tRes.ok) {
-      const td = await tRes.json();
-      const t = td.task as TaskDTO;
+    try {
+      const res = await fetch(`/api/tasks/${taskId}?include=detail`);
+      if (!res.ok) throw new Error("Task request failed");
+      const bundle = await res.json();
+      const t = bundle.task as TaskDTO;
+      setError("");
       setTask(t);
       setTitle(t.title);
       setGroupId(t.groupId || "");
@@ -87,20 +91,13 @@ export function TaskDetailPageView({
       setNextReviewDate(t.nextReviewDate || "");
       setCustomValues(t.customValues || {});
 
-      const [gRes, sRes, cfRes] = await Promise.all([
-        fetch(`/api/groups?listId=${t.listId}`),
-        fetch(`/api/statuses?workspaceId=${t.workspaceId}`),
-        fetch(`/api/custom-fields?listId=${t.listId}`),
-      ]);
-      if (gRes.ok) setGroups((await gRes.json()).groups || []);
-      if (sRes.ok) setStatuses((await sRes.json()).statuses || []);
-      if (cfRes.ok) setCustomFields((await cfRes.json()).customFields || []);
-    }
-
-    if (hRes.ok) {
-      const hd = await hRes.json();
-      setHistoryRecords(hd.records || []);
-      setEligibility(hd.masteryEligibility || null);
+      setGroups(bundle.groups);
+      setStatuses(bundle.statuses);
+      setCustomFields(bundle.customFields);
+      setHistoryRecords(bundle.history.records);
+      setEligibility(bundle.history.masteryEligibility);
+    } catch {
+      setError("Không tải được chi tiết công việc.");
     }
   }, [taskId]);
 
@@ -183,7 +180,12 @@ export function TaskDetailPageView({
   if (!task) {
     return (
       <div className="mac-card rounded-3xl p-8 text-center text-sm text-[#86868b]">
-        Đang tải trang chi tiết nội dung học...
+        {error ? (
+          <span role="alert">
+            {error}{" "}
+            <button type="button" onClick={loadAll} className="text-blue-500 underline">Thử lại</button>
+          </span>
+        ) : "Đang tải trang chi tiết nội dung học..."}
       </div>
     );
   }
@@ -221,6 +223,7 @@ export function TaskDetailPageView({
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-[#1d1d1f]">
             {task.title}
+            <HelpTip label="Chi tiết công việc">Nhấn Lưu để cập nhật thông tin. Các mục trong checklist được lưu ngay khi đánh dấu. Để đạt mức 3 trở lên, hãy ghi nhận hai lần thực hành độc lập ở hai ngày khác nhau.</HelpTip>
           </h1>
         </div>
 

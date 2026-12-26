@@ -1,5 +1,10 @@
 "use client";
 
+import { HelpTip } from "./HelpTip";
+
+import dynamic from "next/dynamic";
+import { LoadingPanel } from "./LoadingPanel";
+
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -24,9 +29,10 @@ import {
 } from "lucide-react";
 import type { ListDTO, WorkspaceDTO } from "@/types/tracker";
 import { useTheme } from "./ThemeProvider";
-import { WorkspaceModal } from "./WorkspaceModal";
-import { ListModal } from "./ListModal";
-import { StatusManagerModal } from "./StatusManagerModal";
+
+const WorkspaceModal = dynamic(() => import("./WorkspaceModal").then((m) => m.WorkspaceModal), { loading: LoadingPanel });
+const ListModal = dynamic(() => import("./ListModal").then((m) => m.ListModal), { loading: LoadingPanel });
+const StatusManagerModal = dynamic(() => import("./StatusManagerModal").then((m) => m.StatusManagerModal), { loading: LoadingPanel });
 
 export function Sidebar({
   workspaces,
@@ -215,6 +221,7 @@ export function Sidebar({
         <div className="flex items-center justify-between px-2.5">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-[#86868b] dark:text-[#9aa0a6]">
             Workspaces
+            <HelpTip label="Workspace và List">Tạo Workspace cho một lĩnh vực, rồi nhấn dấu cộng cạnh tên để thêm List. Chọn kiểu bảng để theo dõi tiến độ hoặc kiểu lịch để quản lý việc lặp lại.</HelpTip>
           </p>
           <button
             onClick={() => setShowWorkspaceModal(true)}

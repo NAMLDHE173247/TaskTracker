@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { preload } from "react-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Menu, Moon, PanelLeftOpen, Sun, X } from "lucide-react";
 import type { ListDTO, MasteryLevelDTO, WorkspaceDTO } from "@/types/tracker";
 import { Sidebar } from "./Sidebar";
@@ -18,10 +19,12 @@ export function AppShell({
 }: {
   children: React.ReactNode | ((ctx: ShellContextData) => React.ReactNode);
 }) {
+  preload("/api/shell", { as: "fetch", crossOrigin: "anonymous" });
+  const summaryRevision = useRef(0);
   const [workspaces, setWorkspaces] = useState<WorkspaceDTO[]>([]);
   const [lists, setLists] = useState<ListDTO[]>([]);
   const [masteryLevels, setMasteryLevels] = useState<MasteryLevelDTO[]>([]);
-  const [todaySummary, setTodaySummary] = useState<TodaySummary | null>(null);
+  const [todaySummary, updateSummary] = useState<TodaySummary | null>(null);
   const [shellLoading, setShellLoading] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -49,7 +52,13 @@ export function AppShell({
     });
   }, []);
 
+  const setTodaySummary = useCallback<ShellContextData["setTodaySummary"]>((value) => {
+    summaryRevision.current++;
+    updateSummary(value);
+  }, []);
+
   const loadShell = useCallback(async () => {
+    const revision = summaryRevision.current;
     try {
       const res = await fetch("/api/shell");
       if (res.ok) {
@@ -57,7 +66,7 @@ export function AppShell({
         setWorkspaces(d.workspaces || []);
         setLists(d.lists || []);
         setMasteryLevels(d.masteryLevels || []);
-        setTodaySummary(d.todaySummary || null);
+        if (revision === summaryRevision.current) updateSummary(d.todaySummary || null);
       }
     } catch {
       // Ignore transient load failures
@@ -80,7 +89,7 @@ export function AppShell({
       setTodaySummary,
       refreshShell: loadShell,
     }),
-    [workspaces, lists, masteryLevels, todaySummary, shellLoading, loadShell]
+    [workspaces, lists, masteryLevels, todaySummary, shellLoading, loadShell, setTodaySummary]
   );
 
   return (

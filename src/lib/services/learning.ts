@@ -17,6 +17,9 @@ import {
   NotFoundError,
   UnprocessableError,
 } from "@/lib/services/errors";
+import { listGroups, listStatuses } from "@/lib/services/hierarchy";
+import { listCustomFields } from "@/lib/services/views";
+import { computeChecklistProgress } from "@/lib/domain/progress";
 import { getTaskMasteryEvidence } from "@/lib/services/tasks";
 
 function assertObjectId(id: string, label: string) {
@@ -386,27 +389,26 @@ export async function setLearningRecordArchived(
   return updated;
 }
 
-export async function getTaskLearningHistory(taskId: string) {
+async function loadTaskHistory(taskId: string) {
   assertObjectId(taskId, "task");
   await connectDB();
-
-  const task = await Task.findById(taskId).lean();
+  const [task, records] = await Promise.all([
+    Task.findById(taskId).lean(),
+    LearningRecord.find({ taskId, isArchived: false }).sort({ createdAt: -1 }).lean(),
+  ]);
   if (!task) throw new NotFoundError("Task not found");
 
-  const records = await LearningRecord.find({
-    taskId,
-    isArchived: false,
-  })
-    .sort({ createdAt: -1 })
-    .lean();
+  return { task, records };
+}
 
+async function withSessions({ task, records }: Awaited<ReturnType<typeof loadTaskHistory>>) {
   const sessionIds = Array.from(
     new Set(records.map((r) => String(r.sessionId)))
   );
   const sessions =
     sessionIds.length > 0
       ? await LearningSession.find({ _id: { $in: sessionIds } })
-          .select("_id title sessionDate effortScore resultScore forgettingRisk")
+          .select("_id title sessionDate effortScore resultScore forgettingRisk isArchived")
           .lean()
       : [];
   const sessionMap = new Map(sessions.map((s) => [String(s._id), s]));
@@ -425,14 +427,36 @@ export async function getTaskLearningHistory(taskId: string) {
       );
     });
 
-  const evidence = await getTaskMasteryEvidence(taskId);
-  const masteryEligibility = evaluateMasteryPromotion(3, evidence);
-
+  const evidence = history.flatMap(({ session, assistanceLevel }) =>
+    session?.isArchived === false ? [{ sessionDate: session.sessionDate, assistanceLevel }] : []
+  );
   return {
-    taskId,
+    taskId: String(task._id),
     masteryLevel: task.masteryLevel,
-    masteryEligibility,
+    masteryEligibility: evaluateMasteryPromotion(3, evidence),
     records: history,
+  };
+}
+
+export async function getTaskLearningHistory(taskId: string) {
+  return withSessions(await loadTaskHistory(taskId));
+}
+
+export async function getTaskDetailBundle(taskId: string) {
+  const data = await loadTaskHistory(taskId);
+  const { task } = data;
+  const [history, groups, statuses, customFields] = await Promise.all([
+    withSessions(data),
+    listGroups(String(task.listId)),
+    listStatuses(String(task.workspaceId)),
+    listCustomFields(String(task.listId)),
+  ]);
+  return {
+    task: { ...task, checklistProgress: computeChecklistProgress(task.checklistItems) },
+    history,
+    groups,
+    statuses,
+    customFields,
   };
 }
 

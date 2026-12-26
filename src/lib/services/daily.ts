@@ -11,6 +11,7 @@ import { getTodayDateString, isValidDateString } from "@/lib/domain/dates";
 import { doesRuleMatchDate } from "@/lib/domain/recurrence";
 import { isValidObjectId } from "@/lib/domain/validation";
 import { BadRequestError, NotFoundError } from "@/lib/services/errors";
+import { activeRulesInRange } from "./recurrence-query";
 
 function assertValidDate(dateStr: string) {
   if (!isValidDateString(dateStr)) {
@@ -37,7 +38,7 @@ async function findMatchingActiveDailyTasks(dateStr: string, listId?: string) {
 
   const rules = await RecurrenceRule.find({
     taskId: { $in: dailyTasks.map((t) => t._id) },
-    isActive: true,
+    ...activeRulesInRange(dateStr, dateStr),
   }).lean();
   const ruleMap = new Map(rules.map((r) => [String(r.taskId), r]));
 
@@ -173,194 +174,8 @@ export async function getDailyView(
   dateStr: string,
   options?: { listId?: string; todayOverride?: string }
 ) {
-  assertValidDate(dateStr);
-  await connectDB();
-
-  const today = options?.todayOverride || getTodayDateString();
-  const mode: "past" | "today" | "future" =
-    dateStr < today ? "past" : dateStr === today ? "today" : "future";
-
-  const occFilter: Record<string, unknown> = { occurrenceDate: dateStr };
-  const taskFilter: Record<string, unknown> = {
-    taskType: "daily",
-    isArchived: false,
-  };
-  if (options?.listId) {
-    if (!isValidObjectId(options.listId)) {
-      throw new BadRequestError("Invalid listId ObjectId");
-    }
-    occFilter.listId = options.listId;
-    taskFilter.listId = options.listId;
-  }
-
-  const [occurrences, dailyTasks] = await Promise.all([
-    TaskOccurrence.find(occFilter).sort({ createdAt: 1 }).lean(),
-    Task.find(taskFilter).sort({ position: 1, createdAt: 1 }).lean(),
-  ]);
-
-  const parentMap = new Map<
-    string,
-    {
-      _id: unknown;
-      relatedTaskIds?: unknown[];
-      isArchived: boolean;
-    }
-  >();
-  for (const t of dailyTasks) {
-    parentMap.set(String(t._id), {
-      _id: t._id,
-      relatedTaskIds: t.relatedTaskIds,
-      isArchived: t.isArchived,
-    });
-  }
-
-  const missingParentIds = Array.from(
-    new Set(
-      occurrences
-        .map((o) => String(o.taskId))
-        .filter((tid) => !parentMap.has(tid))
-    )
-  );
-
-  const [extraParents, rules] = await Promise.all([
-    missingParentIds.length > 0
-      ? Task.find({ _id: { $in: missingParentIds } })
-          .select("_id relatedTaskIds isArchived")
-          .lean()
-      : Promise.resolve([]),
-    dailyTasks.length > 0
-      ? RecurrenceRule.find({
-          taskId: { $in: dailyTasks.map((t) => t._id) },
-          isActive: true,
-        }).lean()
-      : Promise.resolve([]),
-  ]);
-
-  for (const p of extraParents) {
-    parentMap.set(String(p._id), p);
-  }
-
-  const relatedIds = Array.from(
-    new Set(
-      occurrences.flatMap((o) => {
-        const parent = parentMap.get(String(o.taskId));
-        return (parent?.relatedTaskIds ?? []).map((id) => String(id));
-      })
-    )
-  );
-
-  const ruleMap = new Map(rules.map((r) => [String(r.taskId), r]));
-  const matchingActive = dailyTasks
-    .filter((task) => {
-      const rule = ruleMap.get(String(task._id));
-      return rule ? doesRuleMatchDate(rule, dateStr) : false;
-    })
-    .map((task) => ({
-      task,
-      rule: ruleMap.get(String(task._id))!,
-    }));
-
-  const existingTaskIdSet = new Set(occurrences.map((o) => String(o.taskId)));
-  const missingMatches = matchingActive.filter(
-    ({ task }) => !existingTaskIdSet.has(String(task._id))
-  );
-
-  const needMaps = mode === "future" && missingMatches.length > 0;
-  const [relatedDocs, nameMaps] = await Promise.all([
-    relatedIds.length > 0
-      ? Task.find({ _id: { $in: relatedIds } })
-          .select("_id title masteryLevel nextReviewDate listId workspaceId")
-          .lean()
-      : Promise.resolve([]),
-    needMaps
-      ? loadWorkspaceAndListNameMaps(missingMatches.map((m) => m.task))
-      : Promise.resolve(null),
-  ]);
-
-  const relatedDocMap = new Map(relatedDocs.map((d) => [String(d._id), d]));
-
-  const enrichedOccurrences = occurrences
-    .map((occ) => {
-      const parent = parentMap.get(String(occ.taskId));
-      const relatedTasks = (parent?.relatedTaskIds ?? [])
-        .map((rid) => relatedDocMap.get(String(rid)))
-        .filter(Boolean);
-      return {
-        ...occ,
-        parentArchived: parent?.isArchived ?? false,
-        relatedTasks,
-      };
-    })
-    .sort((a, b) => {
-      const ta = a.taskSnapshot.startTime || "99:99";
-      const tb = b.taskSnapshot.startTime || "99:99";
-      if (ta !== tb) return ta.localeCompare(tb);
-      return 0;
-    });
-
-  const pendingTaskIds =
-    mode === "today" ? missingMatches.map(({ task }) => String(task._id)) : [];
-
-  const missedEligibleTasks =
-    mode === "past"
-      ? missingMatches.map(({ task }) => ({
-          _id: task._id,
-          title: task.title,
-          workspaceId: task.workspaceId,
-          listId: task.listId,
-        }))
-      : [];
-
-  let plannedTasks: Array<{
-    taskId: unknown;
-    title: string;
-    notes: string;
-    workspaceName: string;
-    listName: string;
-    startTime: string | null;
-    endTime: string | null;
-    frequency: string;
-    checklistCount: number;
-  }> = [];
-
-  if (mode === "future" && missingMatches.length > 0 && nameMaps) {
-    plannedTasks = missingMatches
-      .map(({ task, rule }) => {
-        const snap = buildSnapshotFromMaps(task, nameMaps.wsMap, nameMaps.listMap);
-        return {
-          taskId: task._id,
-          title: snap.title,
-          notes: snap.notes,
-          workspaceName: snap.workspaceName,
-          listName: snap.listName,
-          startTime: snap.startTime,
-          endTime: snap.endTime,
-          frequency: rule.frequency,
-          checklistCount: task.checklistItems.length,
-        };
-      })
-      .sort((a, b) => (a.startTime || "99:99").localeCompare(b.startTime || "99:99"));
-  }
-
-  const completedCount = enrichedOccurrences.filter((o) => o.isCompleted).length;
-  const totalCount =
-    mode === "future"
-      ? enrichedOccurrences.length + plannedTasks.length
-      : enrichedOccurrences.length;
-
-  return {
-    date: dateStr,
-    today,
-    mode,
-    occurrences: enrichedOccurrences,
-    pendingTaskIds,
-    missedEligibleTasks,
-    plannedTasks,
-    summary: {
-      completedCount,
-      totalCount,
-    },
-  };
+  const range = await getDailyRangeView(dateStr, dateStr, options);
+  return range.days[dateStr];
 }
 
 function enumerateIsoDates(startDate: string, endDate: string): string[] {
@@ -382,10 +197,50 @@ function enumerateIsoDates(startDate: string, endDate: string): string[] {
   return out;
 }
 
-export async function getDailyRangeView(
+export async function getDailySummaries(startDate: string, endDate: string, listId?: string) {
+  assertValidDate(startDate);
+  assertValidDate(endDate);
+  enumerateIsoDates(startDate, endDate);
+  if (listId && !isValidObjectId(listId)) throw new BadRequestError("Invalid listId ObjectId");
+  await connectDB();
+  const rows = await TaskOccurrence.aggregate<{
+    _id: string;
+    completedCount: number;
+    totalCount: number;
+  }>([
+    {
+      $match: {
+        occurrenceDate: { $gte: startDate, $lte: endDate },
+        ...(listId ? { listId: new mongoose.Types.ObjectId(listId) } : {}),
+      },
+    },
+    {
+      $group: {
+        _id: "$occurrenceDate",
+        totalCount: { $sum: 1 },
+        completedCount: { $sum: { $cond: ["$isCompleted", 1, 0] } },
+      },
+    },
+  ]);
+  return Object.fromEntries(rows.map(({ _id, ...summary }) => [_id, summary] as const));
+}
+
+type RangeOptions = { listId?: string; todayOverride?: string };
+
+export function getDailyRangeView(start: string, end: string, options?: RangeOptions) {
+  return loadDailyRange(start, end, options, false);
+}
+
+// Only the POST handler may create missing occurrences. GET stays read-only.
+export function prepareDailyRange(start: string, end: string, options?: RangeOptions) {
+  return loadDailyRange(start, end, options, true);
+}
+
+async function loadDailyRange(
   startDate: string,
   endDate: string,
-  options?: { listId?: string; todayOverride?: string }
+  options: RangeOptions | undefined,
+  prepareToday: boolean
 ) {
   assertValidDate(startDate);
   assertValidDate(endDate);
@@ -410,7 +265,10 @@ export async function getDailyRangeView(
 
   const [occurrences, dailyTasks] = await Promise.all([
     TaskOccurrence.find(occFilter).sort({ createdAt: 1 }).lean(),
-    Task.find(taskFilter).sort({ position: 1, createdAt: 1 }).lean(),
+    Task.find(taskFilter)
+      .select("workspaceId listId title notes startTime endTime checklistItems relatedTaskIds isArchived")
+      .sort({ position: 1, createdAt: 1 })
+      .lean(),
   ]);
 
   const parentMap = new Map<
@@ -433,7 +291,23 @@ export async function getDailyRangeView(
     )
   );
 
-  const [extraParents, rules] = await Promise.all([
+  const includeToday = prepareToday && dates.includes(today);
+  // Fetch relations alongside rules for the common case of existing parents.
+  const relatedIds = new Set<string>();
+  for (const occ of occurrences) {
+    for (const id of parentMap.get(String(occ.taskId))?.relatedTaskIds ?? []) {
+      relatedIds.add(String(id));
+    }
+  }
+  async function loadRelated(ids: Set<string>) {
+    return ids.size
+      ? Task.find({ _id: { $in: [...ids] } })
+          .select("_id title masteryLevel nextReviewDate listId workspaceId")
+          .lean()
+      : [];
+  }
+
+  const [extraParents, rules, nameMaps, relatedDocs] = await Promise.all([
     missingParentIds.length > 0
       ? Task.find({ _id: { $in: missingParentIds } })
           .select("_id relatedTaskIds isArchived")
@@ -442,40 +316,53 @@ export async function getDailyRangeView(
     dailyTasks.length > 0
       ? RecurrenceRule.find({
           taskId: { $in: dailyTasks.map((t) => t._id) },
-          isActive: true,
+          ...activeRulesInRange(startDate, endDate),
         }).lean()
       : Promise.resolve([]),
+    loadWorkspaceAndListNameMaps(endDate > today ? dailyTasks : []),
+    loadRelated(relatedIds),
   ]);
+
+  const ruleMap = new Map(rules.map((r) => [String(r.taskId), r]));
+  const inRange = dailyTasks.filter((task) => ruleMap.has(String(task._id)));
+  const extraRelatedIds = new Set<string>();
+  if (includeToday) {
+    const existing = new Set(
+      occurrences.filter((o) => o.occurrenceDate === today).map((o) => String(o.taskId))
+    );
+    const missing = inRange.filter((task) => {
+      const id = String(task._id);
+      const rule = ruleMap.get(id);
+      return !existing.has(id) && rule && doesRuleMatchDate(rule, today);
+    });
+    if (missing.length) {
+      for (const task of missing) {
+        for (const id of task.relatedTaskIds ?? []) extraRelatedIds.add(String(id));
+      }
+      const names = endDate > today ? nameMaps : await loadWorkspaceAndListNameMaps(missing);
+      await insertMissingOccurrences(missing.map((task) => ({
+        ...task,
+        ...ruleMap.get(String(task._id))?.overrides?.[today],
+      })), today, names);
+      // Read the winning documents, including IDs and any concurrent updates.
+      const inserted = await TaskOccurrence.find({
+        ...occFilter,
+        occurrenceDate: today,
+        taskId: { $in: missing.map((t) => t._id) },
+      }).sort({ createdAt: 1 }).lean();
+      occurrences.push(...inserted);
+    }
+  }
 
   for (const p of extraParents) {
     parentMap.set(String(p._id), p);
+    for (const id of p.relatedTaskIds ?? []) extraRelatedIds.add(String(id));
   }
-
-  const relatedIds = Array.from(
-    new Set(
-      occurrences.flatMap((o) => {
-        const parent = parentMap.get(String(o.taskId));
-        return (parent?.relatedTaskIds ?? []).map((id) => String(id));
-      })
-    )
-  );
-
-  const [relatedDocs, nameMaps] = await Promise.all([
-    relatedIds.length > 0
-      ? Task.find({ _id: { $in: relatedIds } })
-          .select("_id title masteryLevel nextReviewDate listId workspaceId")
-          .lean()
-      : Promise.resolve([]),
-    dailyTasks.length > 0
-      ? loadWorkspaceAndListNameMaps(dailyTasks)
-      : Promise.resolve({
-          wsMap: new Map<string, string>(),
-          listMap: new Map<string, string>(),
-        }),
-  ]);
-
+  for (const id of relatedIds) extraRelatedIds.delete(id);
   const relatedDocMap = new Map(relatedDocs.map((d) => [String(d._id), d]));
-  const ruleMap = new Map(rules.map((r) => [String(r.taskId), r]));
+  for (const doc of await loadRelated(extraRelatedIds)) {
+    relatedDocMap.set(String(doc._id), doc);
+  }
   const occByDate = new Map<string, typeof occurrences>();
   for (const occ of occurrences) {
     const list = occByDate.get(occ.occurrenceDate) || [];
@@ -483,18 +370,13 @@ export async function getDailyRangeView(
     occByDate.set(occ.occurrenceDate, list);
   }
 
-  const days: Record<
-    string,
-    Awaited<ReturnType<typeof getDailyView>>
-  > = {};
-
-  for (const dateStr of dates) {
+  function buildDay(dateStr: string) {
     const mode: "past" | "today" | "future" =
       dateStr < today ? "past" : dateStr === today ? "today" : "future";
     const dayOccs = occByDate.get(dateStr) || [];
     const existingTaskIdSet = new Set(dayOccs.map((o) => String(o.taskId)));
 
-    const matchingActive = dailyTasks
+    const matchingActive = inRange
       .filter((task) => {
         const rule = ruleMap.get(String(task._id));
         return rule ? doesRuleMatchDate(rule, dateStr) : false;
@@ -527,9 +409,9 @@ export async function getDailyRangeView(
       mode === "today" ? missingMatches.map(({ task }) => String(task._id)) : [];
     const missedEligibleTasks =
       mode === "past"
-        ? missingMatches.map(({ task }) => ({
+        ? missingMatches.map(({ task, rule }) => ({
             _id: task._id,
-            title: task.title,
+            title: rule.overrides?.[dateStr]?.title ?? task.title,
             workspaceId: task.workspaceId,
             listId: task.listId,
           }))
@@ -539,12 +421,13 @@ export async function getDailyRangeView(
         ? missingMatches
             .map(({ task, rule }) => {
               const snap = buildSnapshotFromMaps(
-                task,
+                { ...task, ...rule.overrides?.[dateStr] },
                 nameMaps.wsMap,
                 nameMaps.listMap
               );
               return {
                 taskId: task._id,
+                listId: task.listId,
                 title: snap.title,
                 notes: snap.notes,
                 workspaceName: snap.workspaceName,
@@ -568,7 +451,7 @@ export async function getDailyRangeView(
         ? enrichedOccurrences.length + plannedTasks.length
         : enrichedOccurrences.length;
 
-    days[dateStr] = {
+    return {
       date: dateStr,
       today,
       mode,
@@ -580,6 +463,7 @@ export async function getDailyRangeView(
     };
   }
 
+  const days = Object.fromEntries(dates.map((date) => [date, buildDay(date)] as const));
   return { startDate, endDate, today, days };
 }
 
@@ -611,62 +495,65 @@ export async function materializeDailyOccurrences(
   const missing = matching.filter(({ task }) => !existingSet.has(String(task._id)));
 
   if (missing.length > 0) {
-    const { wsMap, listMap } = await loadWorkspaceAndListNameMaps(
-      missing.map(({ task }) => task)
-    );
-    const bulkOps = missing.map(({ task }) => {
-      const taskSnapshot = buildSnapshotFromMaps(task, wsMap, listMap);
-      const checks = task.checklistItems.map((item, idx) => ({
-        checklistItemId: item._id,
-        title: item.title,
-        position: item.position ?? idx,
-        isCompleted: false,
-        completedAt: null,
-      }));
-      return {
-        updateOne: {
-          filter: { taskId: task._id, occurrenceDate: dateStr },
-          update: {
-            $setOnInsert: {
-              taskId: task._id,
-              workspaceId: task.workspaceId,
-              listId: task.listId,
-              occurrenceDate: dateStr,
-              isManualBackfill: false,
-              taskSnapshot,
-              isCompleted: false,
-              completedAt: null,
-              checks,
-              note: "",
-            },
-          },
-          upsert: true,
-        },
-      };
-    });
-
-    try {
-      await TaskOccurrence.bulkWrite(bulkOps, { ordered: false });
-    } catch (err) {
-      const bulkErr = err as {
-        code?: number;
-        writeErrors?: Array<{ code?: number }>;
-      };
-      const allDuplicateKeys =
-        bulkErr?.code === 11000 ||
-        (Array.isArray(bulkErr?.writeErrors) &&
-          bulkErr.writeErrors.length > 0 &&
-          bulkErr.writeErrors.every((we) => we?.code === 11000));
-      if (!allDuplicateKeys) {
-        throw err;
-      }
-    }
+    const tasks = missing.map(({ task, rule }) => ({ ...task, ...rule.overrides?.[dateStr] }));
+    await insertMissingOccurrences(tasks, dateStr, await loadWorkspaceAndListNameMaps(tasks));
   }
 
-  return {
-    date: dateStr,
-    materializedCount: matching.length,
-  };
+  return { date: dateStr, materializedCount: matching.length };
+}
+
+async function insertMissingOccurrences(
+  tasks: Parameters<typeof upsertOccurrenceIdempotent>[0][],
+  dateStr: string,
+  { wsMap, listMap }: Awaited<ReturnType<typeof loadWorkspaceAndListNameMaps>>
+) {
+  const bulkOps = tasks.map((task) => {
+    const taskSnapshot = buildSnapshotFromMaps(task, wsMap, listMap);
+    const checks = task.checklistItems.map((item, idx) => ({
+      checklistItemId: item._id,
+      title: item.title,
+      position: item.position ?? idx,
+      isCompleted: false,
+      completedAt: null,
+    }));
+    return {
+      updateOne: {
+        filter: { taskId: task._id, occurrenceDate: dateStr },
+        update: {
+          $setOnInsert: {
+            taskId: task._id,
+            workspaceId: task.workspaceId,
+            listId: task.listId,
+            occurrenceDate: dateStr,
+            isManualBackfill: false,
+            taskSnapshot,
+            isCompleted: false,
+            completedAt: null,
+            checks,
+            note: "",
+          },
+        },
+        upsert: true,
+      },
+    };
+  });
+
+  try {
+    await TaskOccurrence.bulkWrite(bulkOps, { ordered: false });
+  } catch (err) {
+    const bulkErr = err as {
+      code?: number;
+      writeErrors?: Array<{ code?: number }>;
+    };
+    const allDuplicateKeys =
+      bulkErr?.code === 11000 ||
+      (Array.isArray(bulkErr?.writeErrors) &&
+        bulkErr.writeErrors.length > 0 &&
+        bulkErr.writeErrors.every((we) => we?.code === 11000));
+    if (!allDuplicateKeys) {
+      throw err;
+    }
+  }
 }
 
 export async function backfillDailyOccurrence(
@@ -691,7 +578,8 @@ export async function backfillDailyOccurrence(
     throw new NotFoundError("Daily task not found");
   }
 
-  return upsertOccurrenceIdempotent(task, dateStr, true);
+  const rule = await RecurrenceRule.findOne({ taskId: task._id }).lean();
+  return upsertOccurrenceIdempotent({ ...task, ...rule?.overrides?.[dateStr] }, dateStr, true);
 }
 
 export async function updateDailyOccurrence(

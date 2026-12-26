@@ -1,9 +1,18 @@
 "use client";
 
+import type { DayEdit } from "./EditDailyItem";
+import { HelpTip } from "./HelpTip";
+
+import dynamic from "next/dynamic";
+import { LoadingPanel } from "./LoadingPanel";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   Calendar,
+  ChartColumn,
+  NotebookPen,
+  Import,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -23,17 +32,22 @@ import type {
   MasteryLevelDTO,
   WorkspaceDTO,
 } from "@/types/tracker";
-import { DailyTaskModal } from "./DailyTaskModal";
-import { DailyTaskDrawer } from "./DailyTaskDrawer";
 import {
   CalendarGrid,
   type CalendarFontSize,
   type CalendarGranularity,
   type DailyDayPayload,
 } from "./CalendarGrid";
-import { LearningRecordForm } from "./LearningRecordForm";
 import type { TodaySummary } from "./ShellContext";
 import { useTheme } from "./ThemeProvider";
+
+const EditDailyItem = dynamic(() => import("./EditDailyItem").then((m) => m.EditDailyItem), { loading: LoadingPanel });
+const ScheduleImport = dynamic(() => import("./ScheduleImport").then((m) => m.ScheduleImport), { loading: LoadingPanel });
+const WeeklyProgress = dynamic(() => import("./WeeklyProgress").then((m) => m.WeeklyProgress), { loading: LoadingPanel });
+const DailyDraftPanel = dynamic(() => import("./DailyDraftPanel").then((m) => m.DailyDraftPanel), { loading: LoadingPanel });
+const DailyTaskModal = dynamic(() => import("./DailyTaskModal").then((m) => m.DailyTaskModal), { loading: LoadingPanel });
+const DailyTaskDrawer = dynamic(() => import("./DailyTaskDrawer").then((m) => m.DailyTaskDrawer), { loading: LoadingPanel });
+const LearningRecordForm = dynamic(() => import("./LearningRecordForm").then((m) => m.LearningRecordForm), { loading: LoadingPanel });
 
 function shiftIsoDate(dateStr: string, delta: number): string {
   const [y, m, d] = dateStr.split("-").map(Number);
@@ -208,7 +222,9 @@ export function DailyBoard({
   const [daysMap, setDaysMap] = useState<Record<string, DailyDayPayload>>({});
   const [loading, setLoading] = useState(true);
   const [isFetching, setIsFetching] = useState(false);
+  const [panel, setPanel] = useState<"draft" | "week" | "import" | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [dayEdit, setDayEdit] = useState<DayEdit | null>(null);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [journalPrompt, setJournalPrompt] = useState<{
@@ -218,7 +234,9 @@ export function DailyBoard({
     workspaceId: string;
   } | null>(null);
 
-  const dateCacheRef = useRef<Record<string, DailyDayPayload>>({});
+  const fetchedAt = useRef(new Map<string, number>());
+  const request = useRef<AbortController | null>(null);
+  const [loadError, setLoadError] = useState(false);
 
   const data = daysMap[selectedDate] ?? null;
 
@@ -227,113 +245,70 @@ export function DailyBoard({
     [selectedDate, granularity]
   );
 
-  const applySinglePayload = useCallback(
-    (dateStr: string, payload: DailyDayPayload) => {
-      const cacheKey = `${scopedListId || "all"}:${dateStr}`;
-      dateCacheRef.current[cacheKey] = payload;
-      setDaysMap((prev) => ({ ...prev, [dateStr]: payload }));
-      if (dateStr === selectedDate) {
-        const drafts: Record<string, string> = {};
-        for (const occ of payload.occurrences || []) {
-          drafts[occ._id] = occ.note || "";
-        }
-        setNoteDrafts(drafts);
-      }
-      if (!scopedListId && dateStr === (payload.today || todayDefault)) {
-        onTodaySummaryChange?.(payload.summary);
-      }
-    },
-    [scopedListId, selectedDate, todayDefault, onTodaySummaryChange]
-  );
+  const todaySummary = daysMap[todayDefault]?.summary;
+  useEffect(() => {
+    if (!scopedListId && todaySummary) onTodaySummaryChange?.(todaySummary);
+  }, [scopedListId, todaySummary, onTodaySummaryChange]);
 
-  const loadRange = useCallback(
-    async (
-      targetDate: string,
-      targetGranularity: CalendarGranularity,
-      options?: { silent?: boolean }
-    ) => {
-      const { startDate, endDate, dates } = getDateRangeForView(
-        targetDate,
-        targetGranularity
-      );
+  function applySinglePayload(date: string, payload: DailyDayPayload) {
+    setDaysMap((prev) => ({ ...prev, [date]: payload }));
+  }
 
-      // Hydrate from cache immediately if available
-      const cachedBatch: Record<string, DailyDayPayload> = {};
-      let allCached = true;
-      for (const d of dates) {
-        const cached = dateCacheRef.current[`${scopedListId || "all"}:${d}`];
-        if (cached) cachedBatch[d] = cached;
-        else allCached = false;
-      }
-      if (Object.keys(cachedBatch).length > 0 && !options?.silent) {
-        setDaysMap((prev) => ({ ...prev, ...cachedBatch }));
-        if (allCached) setLoading(false);
-      }
-      if (!allCached && !options?.silent) {
-        setLoading((prev) => prev && Object.keys(cachedBatch).length === 0);
-      }
-      if (!options?.silent) {
-        setIsFetching(true);
-      }
+  const loadRange = useCallback(async (force = false) => {
+    const { dates, startDate, endDate } = rangeInfo;
+    request.current?.abort();
+    setLoadError(false);
+    if (force) fetchedAt.current.clear();
+    const freshAfter = Date.now() - 30_000;
+    if (dates.every((day) => (fetchedAt.current.get(day) ?? 0) > freshAfter)) {
+      setIsFetching(false);
+      setLoading(false);
+      return;
+    }
 
-      try {
-        const listParam = scopedListId ? `&listId=${scopedListId}` : "";
-
-        // Ensure today's occurrences are materialized if today is in range
-        if (dates.includes(todayDefault)) {
-          await fetch("/api/daily/materialize", {
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
+    setIsFetching(true);
+    try {
+      const params = new URLSearchParams({ startDate, endDate });
+      if (scopedListId) params.set("listId", scopedListId);
+      const res = dates.includes(todayDefault)
+        ? await fetch("/api/daily/range", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              date: todayDefault,
-              listId: scopedListId,
-              includeView: false,
-            }),
-          });
-        }
-
-        if (startDate === endDate) {
-          const res = await fetch(`/api/daily?date=${startDate}${listParam}`);
-          if (res.ok) {
-            const payload = (await res.json()) as DailyDayPayload;
-            applySinglePayload(startDate, payload);
-          }
-        } else {
-          const res = await fetch(
-            `/api/daily/range?startDate=${startDate}&endDate=${endDate}${listParam}`
-          );
-          if (res.ok) {
-            const json = (await res.json()) as {
-              days: Record<string, DailyDayPayload>;
-            };
-            const incoming = json.days || {};
-            for (const [d, payload] of Object.entries(incoming)) {
-              dateCacheRef.current[`${scopedListId || "all"}:${d}`] = payload;
-              if (!scopedListId && d === (payload.today || todayDefault)) {
-                onTodaySummaryChange?.(payload.summary);
-              }
-            }
-            setDaysMap((prev) => ({ ...prev, ...incoming }));
-            if (incoming[targetDate]) {
-              const drafts: Record<string, string> = {};
-              for (const occ of incoming[targetDate].occurrences || []) {
-                drafts[occ._id] = occ.note || "";
-              }
-              setNoteDrafts(drafts);
-            }
-          }
-        }
-      } finally {
+            body: JSON.stringify({ startDate, endDate, listId: scopedListId }),
+            signal,
+          })
+        : await fetch("/api/daily/range?" + params, { signal });
+      if (!res.ok) throw new Error("Calendar request failed");
+      const { days } = (await res.json()) as { days: Record<string, DailyDayPayload> };
+      if (signal.aborted) return;
+      const now = Date.now();
+      for (const date of Object.keys(days)) fetchedAt.current.set(date, now);
+      // Drop expired days when paging through longer ranges.
+      for (const [date, time] of fetchedAt.current) {
+        if (time < freshAfter) fetchedAt.current.delete(date);
+      }
+      const keep = new Set(fetchedAt.current.keys());
+      setDaysMap((prev) => ({
+        ...Object.fromEntries(Object.entries(prev).filter(([date]) => keep.has(date))),
+        ...days,
+      }));
+    } catch {
+      if (!signal.aborted) setLoadError(true);
+    } finally {
+      if (!signal.aborted) {
         setLoading(false);
         setIsFetching(false);
       }
-    },
-    [scopedListId, todayDefault, applySinglePayload, onTodaySummaryChange]
-  );
+    }
+  }, [rangeInfo, scopedListId, todayDefault]);
 
   useEffect(() => {
-    loadRange(selectedDate, granularity);
-  }, [selectedDate, granularity, loadRange]);
+    loadRange();
+    return () => request.current?.abort();
+  }, [loadRange]);
 
   // Outside click for popovers
   useEffect(() => {
@@ -364,6 +339,7 @@ export function DailyBoard({
   // Keyboard shortcuts D, W, M, Y, 4, T
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
+      if (panel || dayEdit || editingTaskId || showCreate) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -385,7 +361,23 @@ export function DailyBoard({
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [todayDefault]);
+  }, [todayDefault, panel, dayEdit, editingTaskId, showCreate]);
+
+  function editItem(taskId: string, date: string) {
+    const day = daysMap[date];
+    const occurrence = day?.occurrences.find((occ) => occ.taskId === taskId);
+    const plan = day?.plannedTasks.find((item) => item.taskId === taskId);
+    const fields = occurrence?.taskSnapshot ?? plan;
+    const listId = occurrence?.listId ?? plan?.listId;
+    if (!fields || !listId || occurrence?.parentArchived) {
+      setEditingTaskId(taskId);
+      return;
+    }
+    setDayEdit({
+      date, taskId, listId, title: fields.title, notes: fields.notes,
+      startTime: fields.startTime, endTime: fields.endTime,
+    });
+  }
 
   function navigatePeriod(dir: -1 | 1) {
     if (granularity === "day") {
@@ -455,11 +447,6 @@ export function DailyBoard({
           occurrences: merged,
           summary: nextSummary,
         };
-        dateCacheRef.current[`${scopedListId || "all"}:${occDate}`] =
-          nextDayState;
-        if (!scopedListId && occDate === (currDay.today || todayDefault)) {
-          onTodaySummaryChange?.(nextSummary);
-        }
         return { ...curr, [occDate]: nextDayState };
       });
       if (
@@ -550,11 +537,6 @@ export function DailyBoard({
           occurrences: merged,
           summary: nextSummary,
         };
-        dateCacheRef.current[`${scopedListId || "all"}:${occDate}`] =
-          nextDayState;
-        if (!scopedListId && occDate === (currDay.today || todayDefault)) {
-          onTodaySummaryChange?.(nextSummary);
-        }
         return { ...curr, [occDate]: nextDayState };
       });
     } catch {
@@ -563,6 +545,7 @@ export function DailyBoard({
   }
 
   async function saveOccurrenceNote(occId: string) {
+    if (noteDrafts[occId] === undefined) return;
     await fetch(`/api/daily/${occId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -577,7 +560,7 @@ export function DailyBoard({
       body: JSON.stringify({ taskId, date: dateStr }),
     });
     if (res.ok) {
-      await loadRange(selectedDate, granularity);
+      await loadRange(true);
     }
   }
 
@@ -605,6 +588,7 @@ export function DailyBoard({
           >
             Hôm nay
           </button>
+          <HelpTip label="Lịch hằng ngày">Chọn ngày rồi chuyển sang Việc cần làm để đánh dấu từng bước hoặc ghi chú riêng cho ngày đó. Nhấn T để về hôm nay, D để xem ngày, W để xem tuần và M để xem tháng.</HelpTip>
 
           <div className="flex items-center">
             <button
@@ -712,6 +696,16 @@ export function DailyBoard({
           >
             {completed}/{total} ({percent}%)
           </span>
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            title="Mở bảng nháp của ngày đang chọn"
+            onClick={() => setPanel("draft")}
+            className="ios-press inline-flex items-center gap-1.5 rounded-full border border-black/15 px-3 py-1 text-xs font-medium hover:bg-black/5 dark:border-white/25 dark:hover:bg-white/10"
+          >
+            <NotebookPen className="size-3.5" />
+            Nháp
+          </button>
           {isFetching && (
             <span className="text-[11px] font-medium text-[#86868b] dark:text-[#9aa0a6] animate-pulse">
               Đồng bộ...
@@ -941,6 +935,26 @@ export function DailyBoard({
             )}
           </div>
 
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            title="Xem biểu đồ hoàn thành theo từng ngày"
+            onClick={() => setPanel("week")}
+            className="ios-press inline-flex items-center gap-1.5 rounded-full bg-blue-500/10 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-500/20 dark:text-blue-300"
+          >
+            <ChartColumn className="size-3.5" />
+            Tiến độ tuần
+          </button>
+
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            onClick={() => setPanel("import")}
+            className="ios-press inline-flex items-center gap-1.5 rounded-full border border-black/15 px-3 py-1.5 text-xs font-medium hover:bg-black/5 dark:border-white/25 dark:hover:bg-white/10"
+          >
+            <Import className="size-3.5" /> Nhập lịch AI
+          </button>
+
           {/* Segmented Toggle: Calendar vs Tasks */}
           <div className="inline-flex rounded-full border border-black/15 dark:border-white/25 overflow-hidden">
             <button
@@ -1011,7 +1025,15 @@ export function DailyBoard({
       )}
 
       {/* Main Content: Calendar Grid OR Tasks List */}
-      {loading && Object.keys(daysMap).length === 0 ? (
+      {loadError && (
+        <div role="alert" className="mac-card rounded-xl p-3 text-sm">
+          Không tải được lịch.{" "}
+          <button type="button" className="text-blue-500 underline" onClick={() => loadRange(true)}>
+            Thử lại
+          </button>
+        </div>
+      )}
+      {(loading || isFetching) && !data ? (
         <div className="mac-card rounded-3xl p-8 text-center text-sm text-[#86868b] dark:text-[#9aa0a6]">
           Đang tải lịch ngày {selectedDate}...
         </div>
@@ -1033,7 +1055,7 @@ export function DailyBoard({
             setGranularity("day");
           }}
           onToggleOccurrence={toggleOccurrence}
-          onEditTask={(tid) => setEditingTaskId(tid)}
+          onEditTask={editItem}
           onBackfillTask={(tid, d) => handleBackfill(tid, d)}
         />
       ) : (
@@ -1139,7 +1161,7 @@ export function DailyBoard({
                     {/* Daily note */}
                     <div className="pt-1.5">
                       <input
-                        value={noteDrafts[occ._id] ?? ""}
+                        value={noteDrafts[occ._id] ?? occ.note ?? ""}
                         onChange={(e) =>
                           setNoteDrafts((p) => ({
                             ...p,
@@ -1156,8 +1178,8 @@ export function DailyBoard({
 
                 {!occ.parentArchived && (
                   <button
-                    onClick={() => setEditingTaskId(occ.taskId)}
-                    title="Chỉnh sửa mẫu Daily Task & lịch lặp"
+                    onClick={() => editItem(occ.taskId, occ.occurrenceDate)}
+                    title="Sửa riêng ngày này hoặc mở mẫu lặp"
                     className="rounded-xl p-1.5 text-[#86868b] hover:bg-black/5 dark:hover:bg-white/10 hover:text-[#1d1d1f] dark:hover:text-white"
                   >
                     <Edit3 className="h-4 w-4" />
@@ -1182,13 +1204,14 @@ export function DailyBoard({
                         {pt.title}
                       </p>
                       <p className="text-xs text-[#86868b] dark:text-[#9aa0a6]">
-                        Dự kiến ({pt.frequency}) · {pt.workspaceName} /{" "}
+                        {pt.startTime && (pt.startTime + (pt.endTime ? " – " + pt.endTime : "") + " · ")}
+                        Dự kiến · {pt.workspaceName} /{" "}
                         {pt.listName}
                       </p>
                     </div>
                   </div>
                   <button
-                    onClick={() => setEditingTaskId(pt.taskId)}
+                    onClick={() => editItem(pt.taskId, selectedDate)}
                     className="rounded-xl px-2.5 py-1 text-xs font-medium text-[#007aff] dark:text-[#8ab4f8] hover:bg-[#007aff]/10"
                   >
                     Sửa lịch
@@ -1237,6 +1260,64 @@ export function DailyBoard({
         </div>
       )}
 
+      {dayEdit && (
+        <EditDailyItem
+          item={dayEdit}
+          onClose={() => setDayEdit(null)}
+          onTemplate={() => {
+            setEditingTaskId(dayEdit.taskId);
+            setDayEdit(null);
+          }}
+          onSaved={(fields) => {
+            const { date, taskId } = dayEdit;
+            const day = daysMap[date];
+            const occurrences = day.occurrences.map((occ) => occ.taskId === taskId
+              ? { ...occ, taskSnapshot: { ...occ.taskSnapshot, ...fields } }
+              : occ);
+            const plannedTasks = day.plannedTasks.map((pt) => pt.taskId === taskId ? { ...pt, ...fields } : pt);
+            applySinglePayload(date, { ...day, occurrences, plannedTasks });
+            setDayEdit(null);
+            loadRange(true);
+          }}
+        />
+      )}
+      {panel === "import" && (
+        <ScheduleImport
+          date={selectedDate}
+          initialScope={granularity === "month" ? "month" : granularity === "week" ? "week" : "day"}
+          lists={lists}
+          workspaces={workspaces}
+          scopedListId={scopedListId}
+          onClose={() => setPanel(null)}
+          onApplied={(date) => {
+            setPanel(null);
+            fetchedAt.current.clear();
+            if (date === selectedDate) loadRange(true);
+            else setSelectedDate(date);
+            onShellRefresh();
+          }}
+        />
+      )}
+      {panel === "draft" && (
+        <DailyDraftPanel key={selectedDate} date={selectedDate} onClose={() => setPanel(null)} />
+      )}
+      {panel === "week" && (
+        <WeeklyProgress
+          initialStart={getSundayOfWeek(selectedDate)}
+          currentStart={getSundayOfWeek(todayDefault)}
+          today={todayDefault}
+          listId={scopedListId}
+          todaySummary={daysMap[todayDefault]?.summary}
+          onOpenDay={(date) => {
+            setSelectedDate(date);
+            setGranularity("day");
+            setDisplayMode("list");
+            setPanel(null);
+          }}
+          onClose={() => setPanel(null)}
+        />
+      )}
+
       {showCreate && (
         <DailyTaskModal
           workspaces={workspaces}
@@ -1245,7 +1326,7 @@ export function DailyBoard({
           defaultListId={scopedListId}
           onClose={() => setShowCreate(false)}
           onCreated={() => {
-            loadRange(selectedDate, granularity, { silent: true });
+            loadRange(true);
             onShellRefresh();
           }}
         />
@@ -1256,7 +1337,7 @@ export function DailyBoard({
           taskId={editingTaskId}
           onClose={() => setEditingTaskId(null)}
           onUpdated={() => {
-            loadRange(selectedDate, granularity, { silent: true });
+            loadRange(true);
             onShellRefresh();
           }}
         />

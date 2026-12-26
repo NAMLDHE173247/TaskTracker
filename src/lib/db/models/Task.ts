@@ -77,6 +77,7 @@ const TaskSchema = new Schema<ITask>(
 );
 
 TaskSchema.index({ listId: 1, isArchived: 1, position: 1 });
+TaskSchema.index({ taskType: 1, isArchived: 1, position: 1, createdAt: 1 });
 TaskSchema.index({ workspaceId: 1, taskType: 1, isArchived: 1 });
 TaskSchema.index({ listId: 1, title: 1 });
 
