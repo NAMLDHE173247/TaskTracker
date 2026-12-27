@@ -44,7 +44,6 @@ import { useTheme } from "./ThemeProvider";
 const EditDailyItem = dynamic(() => import("./EditDailyItem").then((m) => m.EditDailyItem), { loading: LoadingPanel });
 const ScheduleImport = dynamic(() => import("./ScheduleImport").then((m) => m.ScheduleImport), { loading: LoadingPanel });
 const WeeklyProgress = dynamic(() => import("./WeeklyProgress").then((m) => m.WeeklyProgress), { loading: LoadingPanel });
-const DailyDraftPanel = dynamic(() => import("./DailyDraftPanel").then((m) => m.DailyDraftPanel), { loading: LoadingPanel });
 const DailyTaskModal = dynamic(() => import("./DailyTaskModal").then((m) => m.DailyTaskModal), { loading: LoadingPanel });
 const DailyTaskDrawer = dynamic(() => import("./DailyTaskDrawer").then((m) => m.DailyTaskDrawer), { loading: LoadingPanel });
 const LearningRecordForm = dynamic(() => import("./LearningRecordForm").then((m) => m.LearningRecordForm), { loading: LoadingPanel });
@@ -222,7 +221,7 @@ export function DailyBoard({
   const [daysMap, setDaysMap] = useState<Record<string, DailyDayPayload>>({});
   const [loading, setLoading] = useState(true);
   const [isFetching, setIsFetching] = useState(false);
-  const [panel, setPanel] = useState<"draft" | "week" | "import" | null>(null);
+  const [panel, setPanel] = useState<"week" | "import" | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [dayEdit, setDayEdit] = useState<DayEdit | null>(null);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
@@ -696,16 +695,16 @@ export function DailyBoard({
           >
             {completed}/{total} ({percent}%)
           </span>
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            title="Mở bảng nháp của ngày đang chọn"
-            onClick={() => setPanel("draft")}
+          <a
+            href={`/draft/${selectedDate}`}
+            target="_blank"
+            rel="noopener"
+            title="Mở trang nháp của ngày đang chọn trong tab mới"
             className="ios-press inline-flex items-center gap-1.5 rounded-full border border-black/15 px-3 py-1 text-xs font-medium hover:bg-black/5 dark:border-white/25 dark:hover:bg-white/10"
           >
             <NotebookPen className="size-3.5" />
             Nháp
-          </button>
+          </a>
           {isFetching && (
             <span className="text-[11px] font-medium text-[#86868b] dark:text-[#9aa0a6] animate-pulse">
               Đồng bộ...
@@ -1297,9 +1296,6 @@ export function DailyBoard({
             onShellRefresh();
           }}
         />
-      )}
-      {panel === "draft" && (
-        <DailyDraftPanel key={selectedDate} date={selectedDate} onClose={() => setPanel(null)} />
       )}
       {panel === "week" && (
         <WeeklyProgress

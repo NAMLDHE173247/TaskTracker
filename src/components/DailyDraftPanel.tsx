@@ -3,11 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Copy, NotebookPen } from "lucide-react";
 import { copyTextToClipboard } from "@/lib/clipboard";
-import { DailyDialog } from "./DailyDialog";
 
 type Status = "loading" | "loadError" | "saved" | "dirty" | "saving" | "saveError" | "conflict";
 
-export function DailyDraftPanel({ date, onClose }: { date: string; onClose: () => void }) {
+export function DailyDraftPanel({ date }: { date: string }) {
   const [status, setStatus] = useState<Status>("loading");
   const [content, setContent] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -91,13 +90,21 @@ export function DailyDraftPanel({ date, onClose }: { date: string; onClose: () =
     return () => window.removeEventListener("beforeunload", warn);
   }, []);
 
+  function onClose() {
+    if (window.history.length === 1) window.close();
+    if (!window.closed) window.location.replace("/daily");
+  }
+
   async function close() {
     if (!ready || (status !== "conflict" && await save())) onClose();
   }
 
   const [year, month, day] = date.split("-");
   return (
-    <DailyDialog title={`Nháp ngày ${day}/${month}/${year}`} icon={<NotebookPen className="size-5" />} onClose={close}>
+    <main className="flex h-dvh w-full flex-col bg-[var(--bg-surface)] p-4 text-[var(--text-primary)] sm:px-8 sm:py-5">
+      <h1 className="mb-4 flex items-center gap-2 text-lg font-semibold">
+        <NotebookPen aria-hidden="true" className="size-5 text-blue-500" /> Nháp ngày {day}/{month}/{year}
+      </h1>
       {!ready ? (
         <div role="status" className="py-14 text-center text-sm">
           {status === "loading" ? "Đang mở nháp…" : (
@@ -111,15 +118,12 @@ export function DailyDraftPanel({ date, onClose }: { date: string; onClose: () =
         </div>
       ) : (
         <>
-          <p className="mb-3 text-xs leading-5 text-[var(--text-secondary)]">
-            Ghi nhanh ý tưởng hoặc việc cần nhớ. Nháp được tự lưu theo ngày và dùng chung cho mọi danh sách.
-          </p>
           <textarea
             ref={editor}
             aria-label="Nội dung nháp"
             maxLength={100000}
             placeholder="Viết nháp tại đây…"
-            className="block h-[42dvh] min-h-40 w-full resize-y rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-elevated)] p-4 text-sm leading-7 outline-none focus:border-blue-500/60 focus:ring-2 focus:ring-blue-500/10"
+            className="min-h-0 w-full flex-1 resize-none rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-elevated)] p-4 text-base leading-7 outline-none focus:border-blue-500/60 sm:p-6"
             value={content}
             onChange={(event) => {
               latest.current = event.target.value;
@@ -162,6 +166,6 @@ export function DailyDraftPanel({ date, onClose }: { date: string; onClose: () =
           </div>
         </>
       )}
-    </DailyDialog>
+    </main>
   );
 }
