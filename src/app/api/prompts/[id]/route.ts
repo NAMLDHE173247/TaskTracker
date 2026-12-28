@@ -4,10 +4,12 @@ import { requireAuth } from "@/lib/auth/guard";
 import { handleRouteError } from "@/lib/services/errors";
 import {
   deletePromptTemplate,
+  resetPromptTemplateToDefault,
   updatePromptTemplate,
 } from "@/lib/services/prompts";
 
 const updateSchema = z.object({
+  resetToDefault: z.boolean().optional(),
   name: z.string().trim().min(1).max(120).optional(),
   domain: z.string().trim().max(60).optional(),
   description: z.string().max(1000).optional(),
@@ -25,7 +27,12 @@ export async function PATCH(
   try {
     const { id } = await context.params;
     const body = updateSchema.parse(await request.json());
-    const prompt = await updatePromptTemplate(id, body);
+    if (body.resetToDefault) {
+      const prompt = await resetPromptTemplateToDefault(id);
+      return NextResponse.json({ prompt });
+    }
+    const { resetToDefault: _ignored, ...patch } = body;
+    const prompt = await updatePromptTemplate(id, patch);
     return NextResponse.json({ prompt });
   } catch (err) {
     return handleRouteError(err);

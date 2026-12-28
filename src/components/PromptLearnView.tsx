@@ -12,6 +12,7 @@ import {
   Copy,
   Edit3,
   Plus,
+  RotateCcw,
   Save,
   Sparkles,
   Terminal,
@@ -191,6 +192,24 @@ export function PromptLearnView({
     setTimeout(() => setCopiedKey(null), 1800);
   }
 
+  async function handleResetDefault() {
+    if (!currentTemplate) return;
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/prompts/${currentTemplate._id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resetToDefault: true }),
+      });
+      if (res.ok) {
+        setEditMode(false);
+        await loadTemplates();
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function handleSaveTemplate() {
     if (!currentTemplate) return;
     setSaving(true);
@@ -329,6 +348,19 @@ export function PromptLearnView({
             );
           })}
         </div>
+
+        {currentTemplate?.isDefault && (
+          <button
+            type="button"
+            onClick={handleResetDefault}
+            disabled={saving}
+            className="ios-press flex items-center gap-1.5 rounded-xl border border-black/10 bg-white px-3.5 py-2 text-xs font-medium text-[#1d1d1f] shadow-xs hover:bg-[#f5f5f7] disabled:opacity-50"
+            title="Khôi phục bộ prompt mặc định mới nhất"
+          >
+            <RotateCcw className="h-3.5 w-3.5 text-[#5856d6]" />
+            Khôi phục mặc định
+          </button>
+        )}
 
         {editMode && (
           <button
@@ -481,7 +513,20 @@ export function PromptLearnView({
             <h2 className="text-sm font-semibold text-[#1d1d1f]">
               0. Prompt thiết lập (Dán vào Gem / System Instructions)
             </h2>
-            {editMode && (
+            {currentTemplate?.isDefault && (
+          <button
+            type="button"
+            onClick={handleResetDefault}
+            disabled={saving}
+            className="ios-press flex items-center gap-1.5 rounded-xl border border-black/10 bg-white px-3.5 py-2 text-xs font-medium text-[#1d1d1f] shadow-xs hover:bg-[#f5f5f7] disabled:opacity-50"
+            title="Khôi phục bộ prompt mặc định mới nhất"
+          >
+            <RotateCcw className="h-3.5 w-3.5 text-[#5856d6]" />
+            Khôi phục mặc định
+          </button>
+        )}
+
+        {editMode && (
               <input
                 value={draftName}
                 onChange={(e) => setDraftName(e.target.value)}
@@ -560,7 +605,20 @@ export function PromptLearnView({
                 : "border-black/[0.07] bg-[#f5f5f7]"
             }`}
           />
-          {editMode && (
+          {currentTemplate?.isDefault && (
+          <button
+            type="button"
+            onClick={handleResetDefault}
+            disabled={saving}
+            className="ios-press flex items-center gap-1.5 rounded-xl border border-black/10 bg-white px-3.5 py-2 text-xs font-medium text-[#1d1d1f] shadow-xs hover:bg-[#f5f5f7] disabled:opacity-50"
+            title="Khôi phục bộ prompt mặc định mới nhất"
+          >
+            <RotateCcw className="h-3.5 w-3.5 text-[#5856d6]" />
+            Khôi phục mặc định
+          </button>
+        )}
+
+        {editMode && (
             <p className="text-[11px] text-[#86868b]">
               Biến hỗ trợ: <code>{"{{DATE}}"}</code>,{" "}
               <code>{"{{MINUTES}}"}</code>, <code>{"{{MODE}}"}</code>,{" "}
@@ -634,7 +692,20 @@ export function PromptLearnView({
                 : "border-black/[0.07] bg-[#f5f5f7]"
             }`}
           />
-          {editMode && (
+          {currentTemplate?.isDefault && (
+          <button
+            type="button"
+            onClick={handleResetDefault}
+            disabled={saving}
+            className="ios-press flex items-center gap-1.5 rounded-xl border border-black/10 bg-white px-3.5 py-2 text-xs font-medium text-[#1d1d1f] shadow-xs hover:bg-[#f5f5f7] disabled:opacity-50"
+            title="Khôi phục bộ prompt mặc định mới nhất"
+          >
+            <RotateCcw className="h-3.5 w-3.5 text-[#5856d6]" />
+            Khôi phục mặc định
+          </button>
+        )}
+
+        {editMode && (
             <p className="text-[11px] text-[#86868b]">
               Biến hỗ trợ: <code>{"{{STEP3_FORMAT}}"}</code>
             </p>

@@ -5,32 +5,81 @@ import {
   DEFAULT_CSHARP_UNITY_END_PROMPT,
   DEFAULT_CSHARP_UNITY_START_PROMPT,
   DEFAULT_CSHARP_UNITY_SYSTEM_PROMPT,
+  LEGACY_END_PROMPT_MARKER,
+  LEGACY_START_PROMPT_MARKER,
+  LEGACY_SYSTEM_PROMPT_MARKER,
 } from "@/lib/domain/default-prompts";
 import { isValidObjectId } from "@/lib/domain/validation";
 import { BadRequestError, NotFoundError } from "@/lib/services/errors";
 
 async function ensureDefaultTemplateIfEmpty() {
-  const count = await PromptTemplate.countDocuments({ isArchived: false });
-  if (count === 0) {
-    await PromptTemplate.findOneAndUpdate(
-      { slug: "csharp-unity-mentor" },
-      {
-        $setOnInsert: {
-          name: "C# / Unity Mentor",
-          slug: "csharp-unity-mentor",
-          domain: "programming",
-          description:
-            "Bộ prompt kỷ luật cho C# & Unity: tự co giãn theo 30/60/90 phút, tách check Play Mode/Console và hỗ trợ lệnh nhanh.",
-          systemPrompt: DEFAULT_CSHARP_UNITY_SYSTEM_PROMPT,
-          startSessionPrompt: DEFAULT_CSHARP_UNITY_START_PROMPT,
-          endSessionPrompt: DEFAULT_CSHARP_UNITY_END_PROMPT,
-          isDefault: true,
-          isArchived: false,
+  const existing = await PromptTemplate.findOne({
+    slug: "csharp-unity-mentor",
+    isArchived: false,
+  }).lean();
+
+  if (!existing) {
+    const count = await PromptTemplate.countDocuments({ isArchived: false });
+    if (count === 0) {
+      await PromptTemplate.findOneAndUpdate(
+        { slug: "csharp-unity-mentor" },
+        {
+          $setOnInsert: {
+            name: "C# / Unity Mentor",
+            slug: "csharp-unity-mentor",
+            domain: "programming",
+            description:
+              "Bộ prompt mới cho C# & Unity: Học tiếp 1 lần dán, Kết thúc buổi dự phòng (/end) và xuất JSON đồng bộ.",
+            systemPrompt: DEFAULT_CSHARP_UNITY_SYSTEM_PROMPT,
+            startSessionPrompt: DEFAULT_CSHARP_UNITY_START_PROMPT,
+            endSessionPrompt: DEFAULT_CSHARP_UNITY_END_PROMPT,
+            isDefault: true,
+            isArchived: false,
+          },
         },
-      },
-      { upsert: true, returnDocument: "after" }
-    );
+        { upsert: true, returnDocument: "after" }
+      );
+    }
+    return;
   }
+
+  // Auto-upgrade untouched legacy default record
+  const isUntouchedLegacy =
+    existing.systemPrompt.startsWith(LEGACY_SYSTEM_PROMPT_MARKER) &&
+    existing.startSessionPrompt.startsWith(LEGACY_START_PROMPT_MARKER) &&
+    existing.endSessionPrompt.startsWith(LEGACY_END_PROMPT_MARKER);
+
+  if (isUntouchedLegacy) {
+    await PromptTemplate.findByIdAndUpdate(existing._id, {
+      $set: {
+        description:
+          "Bộ prompt mới cho C# & Unity: Học tiếp 1 lần dán, Kết thúc buổi dự phòng (/end) và xuất JSON đồng bộ.",
+        systemPrompt: DEFAULT_CSHARP_UNITY_SYSTEM_PROMPT,
+        startSessionPrompt: DEFAULT_CSHARP_UNITY_START_PROMPT,
+        endSessionPrompt: DEFAULT_CSHARP_UNITY_END_PROMPT,
+      },
+    });
+  }
+}
+
+export async function resetPromptTemplateToDefault(id: string) {
+  if (!isValidObjectId(id)) {
+    throw new BadRequestError("Invalid prompt template ObjectId");
+  }
+  await connectDB();
+  const updated = await PromptTemplate.findByIdAndUpdate(
+    id,
+    {
+      $set: {
+        systemPrompt: DEFAULT_CSHARP_UNITY_SYSTEM_PROMPT,
+        startSessionPrompt: DEFAULT_CSHARP_UNITY_START_PROMPT,
+        endSessionPrompt: DEFAULT_CSHARP_UNITY_END_PROMPT,
+      },
+    },
+    { returnDocument: "after" }
+  ).lean();
+  if (!updated) throw new NotFoundError("Prompt template not found");
+  return updated;
 }
 
 export async function listPromptTemplates() {

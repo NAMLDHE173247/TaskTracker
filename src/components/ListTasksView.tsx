@@ -1,24 +1,22 @@
 "use client";
 
-import { HelpTip } from "./HelpTip";
+import { ActionTip, HelpTip } from "./HelpTip";
 
 import dynamic from "next/dynamic";
 import { LoadingPanel } from "./LoadingPanel";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Archive,
+  Blocks,
   Bot,
-  CalendarDays,
-  CalendarRange,
   Check,
   ChevronDown,
   ChevronRight,
   Columns3,
   Copy,
   Download,
-  Eye,
   FileSpreadsheet,
   FolderPlus,
   Plus,
@@ -27,10 +25,6 @@ import {
   X,
 } from "lucide-react";
 import { copyTextToClipboard } from "@/lib/clipboard";
-import {
-  buildProgressDayScopes,
-  buildProgressWeekScopes,
-} from "@/lib/domain/progress-scopes";
 import type {
   CustomFieldDTO,
   GroupDTO,
@@ -99,52 +93,15 @@ export function ListTasksView({
   const [showColumnsModal, setShowColumnsModal] = useState(false);
   const [showCustomFieldsModal, setShowCustomFieldsModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
-  const [showAiUpdateModal, setShowAiUpdateModal] = useState(false);
+  const [aiUpdateMode, setAiUpdateMode] = useState<
+    "progress" | "structure" | null
+  >(null);
   const [loadingScopeKey, setLoadingScopeKey] = useState<string | null>(null);
   const [copiedScopeKey, setCopiedScopeKey] = useState<string | null>(null);
-  const [openProgressMenu, setOpenProgressMenu] = useState<
-    "week" | "day" | null
-  >(null);
-  const [daySearchQuery, setDaySearchQuery] = useState("");
   const [progressReportModal, setProgressReportModal] = useState<{
     title: string;
     markdown: string;
   } | null>(null);
-  const progressMenuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!openProgressMenu) return;
-    function handleOutsideClick(e: MouseEvent) {
-      if (
-        progressMenuRef.current &&
-        !progressMenuRef.current.contains(e.target as Node)
-      ) {
-        setOpenProgressMenu(null);
-      }
-    }
-    function handleEscape(e: KeyboardEvent) {
-      if (e.key === "Escape") setOpenProgressMenu(null);
-    }
-    document.addEventListener("mousedown", handleOutsideClick);
-    document.addEventListener("keydown", handleEscape);
-    return () => {
-      document.removeEventListener("mousedown", handleOutsideClick);
-      document.removeEventListener("keydown", handleEscape);
-    };
-  }, [openProgressMenu]);
-
-  const weekScopes = useMemo(
-    () => buildProgressWeekScopes(groups, tasks),
-    [groups, tasks]
-  );
-  const dayScopes = useMemo(
-    () => buildProgressDayScopes(groups, tasks),
-    [groups, tasks]
-  );
-  const activeTasks = useMemo(
-    () => tasks.filter((t) => !t.isArchived),
-    [tasks]
-  );
 
   async function fetchProgressMarkdown(params: {
     taskId?: string;
@@ -172,8 +129,7 @@ export function ListTasksView({
       taskIds?: string[];
       groupIds?: string[];
       scopeLabel?: string;
-    },
-    closeMenu = false
+    }
   ) {
     if (!list) return;
     setLoadingScopeKey(scopeKey);
@@ -186,9 +142,7 @@ export function ListTasksView({
         setTimeout(() => {
           setCopiedScopeKey((curr) => (curr === scopeKey ? null : curr));
         }, 2200);
-        if (closeMenu) setOpenProgressMenu(null);
       } else {
-        setOpenProgressMenu(null);
         setProgressReportModal({
           title: params.scopeLabel
             ? `${list.name} — ${params.scopeLabel}`
@@ -216,7 +170,6 @@ export function ListTasksView({
     try {
       const markdown = await fetchProgressMarkdown(params);
       if (markdown) {
-        setOpenProgressMenu(null);
         setProgressReportModal({ title, markdown });
       }
     } finally {
@@ -585,450 +538,104 @@ export function ListTasksView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div ref={progressMenuRef} className="relative flex flex-wrap items-center gap-1.5">
-            <button
-              onClick={() => copyProgressScope("full", {})}
-              disabled={loadingScopeKey === "full"}
-              className="ios-press flex items-center gap-1.5 rounded-xl bg-white border border-black/[0.08] px-3 py-2 text-xs font-medium text-[#1d1d1f] shadow-xs hover:bg-[#f5f5f7] disabled:opacity-50"
-              title="Copy toàn bộ nội dung, checklist, custom fields và lịch sử buổi học của bảng này"
+          <div className="flex flex-wrap items-center gap-1.5">
+            <ActionTip
+              label="Copy full tiến độ"
+              description="Copy toàn bộ nội dung học, checklist, custom fields và lịch sử các buổi học của bảng này dưới dạng Markdown."
             >
-              {copiedScopeKey === "full" ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-[#34c759]" />
-                  Đã copy full tiến độ
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5 text-[#5856d6]" />
-                  {loadingScopeKey === "full" ? "Đang tổng hợp..." : "Copy full tiến độ"}
-                </>
-              )}
-            </button>
-            <button
-              onClick={() =>
-                openProgressPreview("full", `${list.name} (Full tiến độ)`, {})
-              }
-              disabled={loadingScopeKey === "full"}
-              className="ios-press rounded-xl bg-white border border-black/[0.08] px-2.5 py-2 text-xs font-medium text-[#6e6e73] shadow-xs hover:bg-[#f5f5f7]"
-              title="Xem trước toàn bộ nội dung bảng tiến độ trước khi copy"
-            >
-              Xem
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                setOpenProgressMenu((curr) => (curr === "day" ? null : "day"))
-              }
-              className={`ios-press flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium shadow-xs transition ${
-                openProgressMenu === "day"
-                  ? "border-[#007aff] bg-[#007aff]/10 text-[#007aff]"
-                  : copiedScopeKey?.startsWith("day:") ||
-                      copiedScopeKey?.startsWith("task:")
-                    ? "border-[#34c759]/40 bg-[#34c759]/10 text-[#248a3d]"
-                    : "border-black/[0.08] bg-white text-[#1d1d1f] hover:bg-[#f5f5f7]"
-              }`}
-              title="Copy tiến độ theo từng ngày hoặc từng mục"
-            >
-              {copiedScopeKey?.startsWith("day:") ? (
-                <Check className="h-3.5 w-3.5 text-[#34c759]" />
-              ) : (
-                <CalendarDays className="h-3.5 w-3.5 text-[#007aff]" />
-              )}
-              {copiedScopeKey?.startsWith("day:") ? "Đã copy ngày" : "Copy từng ngày"}
-              <ChevronDown className="h-3 w-3 opacity-60" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                setOpenProgressMenu((curr) => (curr === "week" ? null : "week"))
-              }
-              className={`ios-press flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium shadow-xs transition ${
-                openProgressMenu === "week"
-                  ? "border-[#5856d6] bg-[#5856d6]/10 text-[#5856d6]"
-                  : copiedScopeKey?.startsWith("week:") ||
-                      copiedScopeKey?.startsWith("group:")
-                    ? "border-[#34c759]/40 bg-[#34c759]/10 text-[#248a3d]"
-                    : "border-black/[0.08] bg-white text-[#1d1d1f] hover:bg-[#f5f5f7]"
-              }`}
-              title="Copy tiến độ theo từng tuần hoặc từng nhóm"
-            >
-              {copiedScopeKey?.startsWith("week:") ? (
-                <Check className="h-3.5 w-3.5 text-[#34c759]" />
-              ) : (
-                <CalendarRange className="h-3.5 w-3.5 text-[#5856d6]" />
-              )}
-              {copiedScopeKey?.startsWith("week:") ? "Đã copy tuần" : "Copy từng tuần"}
-              <ChevronDown className="h-3 w-3 opacity-60" />
-            </button>
-
-            {openProgressMenu === "day" && (
-              <div className="absolute right-0 top-full z-40 mt-2 w-80 sm:w-96 rounded-2xl border border-black/10 bg-white p-2.5 shadow-xl">
-                <div className="mb-2 flex items-center justify-between px-1">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#86868b]">
-                    Copy tiến độ từng ngày
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setOpenProgressMenu(null)}
-                    className="rounded-lg p-1 text-[#86868b] hover:bg-black/5"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-
-                {dayScopes.length + activeTasks.length > 6 && (
-                  <input
-                    value={daySearchQuery}
-                    onChange={(e) => setDaySearchQuery(e.target.value)}
-                    placeholder="Tìm ngày hoặc tên bài (vd: Ngày 01)..."
-                    className="mb-2 w-full rounded-xl border border-black/10 bg-[#f5f5f7] px-3 py-1.5 text-xs focus:bg-white focus:border-[#007aff] focus:outline-none"
-                  />
+              <button
+                onClick={() => copyProgressScope("full", {})}
+                disabled={loadingScopeKey === "full"}
+                className="ios-press flex items-center gap-1.5 rounded-xl bg-white border border-black/[0.08] px-3 py-2 text-xs font-medium text-[#1d1d1f] shadow-xs hover:bg-[#f5f5f7] disabled:opacity-50"
+              >
+                {copiedScopeKey === "full" ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-[#34c759]" />
+                    Đã copy full tiến độ
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5 text-[#5856d6]" />
+                    {loadingScopeKey === "full" ? "Đang tổng hợp..." : "Copy full tiến độ"}
+                  </>
                 )}
-
-                <div className="max-h-80 overflow-y-auto space-y-2 pr-0.5">
-                  {dayScopes.length > 0 && (
-                    <div className="space-y-1">
-                      <p className="px-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#007aff]">
-                        Gộp theo Ngày (đủ các nhóm trong ngày)
-                      </p>
-                      {dayScopes
-                        .filter((d) => {
-                          const q = daySearchQuery.trim().toLowerCase();
-                          if (!q) return true;
-                          return (
-                            d.label.toLowerCase().includes(q) ||
-                            d.sublabel.toLowerCase().includes(q)
-                          );
-                        })
-                        .map((day) => {
-                          const isCopied = copiedScopeKey === day.id;
-                          const isLoading = loadingScopeKey === day.id;
-                          return (
-                            <div
-                              key={day.id}
-                              className="flex items-center justify-between gap-1 rounded-xl px-2 py-1.5 hover:bg-[#f5f5f7]"
-                            >
-                              <button
-                                type="button"
-                                disabled={isLoading}
-                                onClick={() =>
-                                  copyProgressScope(
-                                    day.id,
-                                    {
-                                      taskIds: day.taskIds,
-                                      scopeLabel: day.label,
-                                    },
-                                    true
-                                  )
-                                }
-                                className="flex-1 text-left min-w-0"
-                              >
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-xs font-semibold text-[#1d1d1f]">
-                                    {day.label}
-                                  </span>
-                                  <span className="rounded-full bg-[#007aff]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#007aff]">
-                                    {day.taskCount} mục
-                                  </span>
-                                  {isCopied && (
-                                    <Check className="h-3 w-3 text-[#34c759]" />
-                                  )}
-                                </div>
-                                <p className="truncate text-[11px] text-[#6e6e73]">
-                                  {day.sublabel}
-                                </p>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isLoading}
-                                onClick={() =>
-                                  openProgressPreview(
-                                    day.id,
-                                    `${list.name} — ${day.label}`,
-                                    {
-                                      taskIds: day.taskIds,
-                                      scopeLabel: day.label,
-                                    }
-                                  )
-                                }
-                                title="Xem trước"
-                                className="rounded-lg p-1.5 text-[#86868b] hover:bg-black/5 hover:text-[#1d1d1f]"
-                              >
-                                <Eye className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          );
-                        })}
-                    </div>
-                  )}
-
-                  {activeTasks.length > 0 && (
-                    <div className="space-y-1">
-                      <p className="px-1.5 pt-1 text-[10px] font-semibold uppercase tracking-wider text-[#86868b]">
-                        Từng bài / mục riêng lẻ
-                      </p>
-                      {activeTasks
-                        .filter((t) => {
-                          const q = daySearchQuery.trim().toLowerCase();
-                          if (!q) return true;
-                          return t.title.toLowerCase().includes(q);
-                        })
-                        .map((t) => {
-                          const tKey = `task:${t._id}`;
-                          const isCopied = copiedScopeKey === tKey;
-                          const isLoading = loadingScopeKey === tKey;
-                          const grpName = t.groupId
-                            ? groupMap.get(t.groupId)?.name
-                            : null;
-                          return (
-                            <div
-                              key={t._id}
-                              className="flex items-center justify-between gap-1 rounded-xl px-2 py-1.5 hover:bg-[#f5f5f7]"
-                            >
-                              <button
-                                type="button"
-                                disabled={isLoading}
-                                onClick={() =>
-                                  copyProgressScope(
-                                    tKey,
-                                    { taskId: t._id, scopeLabel: t.title },
-                                    true
-                                  )
-                                }
-                                className="flex-1 text-left min-w-0"
-                              >
-                                <div className="flex items-center gap-1.5">
-                                  <span className="truncate text-xs font-medium text-[#1d1d1f]">
-                                    {t.title}
-                                  </span>
-                                  {isCopied && (
-                                    <Check className="h-3 w-3 shrink-0 text-[#34c759]" />
-                                  )}
-                                </div>
-                                {grpName && (
-                                  <p className="truncate text-[10px] text-[#86868b]">
-                                    {grpName}
-                                  </p>
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isLoading}
-                                onClick={() =>
-                                  openProgressPreview(
-                                    tKey,
-                                    `${list.name} — ${t.title}`,
-                                    { taskId: t._id, scopeLabel: t.title }
-                                  )
-                                }
-                                title="Xem trước"
-                                className="rounded-lg p-1.5 text-[#86868b] hover:bg-black/5 hover:text-[#1d1d1f]"
-                              >
-                                <Eye className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          );
-                        })}
-                    </div>
-                  )}
-
-                  {dayScopes.length === 0 && activeTasks.length === 0 && (
-                    <p className="py-4 text-center text-xs text-[#86868b]">
-                      Chưa có task nào để copy.
-                    </p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {openProgressMenu === "week" && (
-              <div className="absolute right-0 top-full z-40 mt-2 w-80 sm:w-96 rounded-2xl border border-black/10 bg-white p-2.5 shadow-xl">
-                <div className="mb-2 flex items-center justify-between px-1">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#86868b]">
-                    Copy tiến độ từng tuần / nhóm
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setOpenProgressMenu(null)}
-                    className="rounded-lg p-1 text-[#86868b] hover:bg-black/5"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-
-                <div className="max-h-80 overflow-y-auto space-y-2 pr-0.5">
-                  {weekScopes.weeks.length > 0 && (
-                    <div className="space-y-1">
-                      <p className="px-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#5856d6]">
-                        Gộp cả Tuần
-                      </p>
-                      {weekScopes.weeks.map((week) => {
-                        const isCopied = copiedScopeKey === week.id;
-                        const isLoading = loadingScopeKey === week.id;
-                        return (
-                          <div
-                            key={week.id}
-                            className="flex items-center justify-between gap-1 rounded-xl px-2 py-1.5 hover:bg-[#f5f5f7]"
-                          >
-                            <button
-                              type="button"
-                              disabled={isLoading}
-                              onClick={() =>
-                                copyProgressScope(
-                                  week.id,
-                                  {
-                                    groupIds: week.groupIds,
-                                    scopeLabel: week.label,
-                                  },
-                                  true
-                                )
-                              }
-                              className="flex-1 text-left min-w-0"
-                            >
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-xs font-semibold text-[#1d1d1f]">
-                                  {week.label}
-                                </span>
-                                <span className="rounded-full bg-[#5856d6]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#5856d6]">
-                                  {week.taskCount} mục
-                                </span>
-                                {isCopied && (
-                                  <Check className="h-3 w-3 text-[#34c759]" />
-                                )}
-                              </div>
-                              <p className="truncate text-[11px] text-[#6e6e73]">
-                                {week.groupNames.join(", ")}
-                              </p>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isLoading}
-                              onClick={() =>
-                                openProgressPreview(
-                                  week.id,
-                                  `${list.name} — ${week.label}`,
-                                  {
-                                    groupIds: week.groupIds,
-                                    scopeLabel: week.label,
-                                  }
-                                )
-                              }
-                              title="Xem trước"
-                              className="rounded-lg p-1.5 text-[#86868b] hover:bg-black/5 hover:text-[#1d1d1f]"
-                            >
-                              <Eye className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {weekScopes.groupScopes.length > 0 && (
-                    <div className="space-y-1">
-                      <p className="px-1.5 pt-1 text-[10px] font-semibold uppercase tracking-wider text-[#86868b]">
-                        Theo từng nhóm / giai đoạn
-                      </p>
-                      {weekScopes.groupScopes.map((grp) => {
-                        const isCopied = copiedScopeKey === grp.id;
-                        const isLoading = loadingScopeKey === grp.id;
-                        return (
-                          <div
-                            key={grp.id}
-                            className="flex items-center justify-between gap-1 rounded-xl px-2 py-1.5 hover:bg-[#f5f5f7]"
-                          >
-                            <button
-                              type="button"
-                              disabled={isLoading}
-                              onClick={() =>
-                                copyProgressScope(
-                                  grp.id,
-                                  {
-                                    groupIds: grp.groupIds,
-                                    scopeLabel: grp.label,
-                                  },
-                                  true
-                                )
-                              }
-                              className="flex-1 text-left min-w-0"
-                            >
-                              <div className="flex items-center gap-1.5">
-                                <span className="truncate text-xs font-medium text-[#1d1d1f]">
-                                  {grp.label}
-                                </span>
-                                <span className="rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-[#6e6e73]">
-                                  {grp.taskCount}
-                                </span>
-                                {isCopied && (
-                                  <Check className="h-3 w-3 text-[#34c759]" />
-                                )}
-                              </div>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isLoading}
-                              onClick={() =>
-                                openProgressPreview(
-                                  grp.id,
-                                  `${list.name} — ${grp.label}`,
-                                  {
-                                    groupIds: grp.groupIds,
-                                    scopeLabel: grp.label,
-                                  }
-                                )
-                              }
-                              title="Xem trước"
-                              className="rounded-lg p-1.5 text-[#86868b] hover:bg-black/5 hover:text-[#1d1d1f]"
-                            >
-                              <Eye className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {weekScopes.weeks.length === 0 &&
-                    weekScopes.groupScopes.length === 0 && (
-                      <p className="py-4 text-center text-xs text-[#86868b]">
-                        Chưa có tuần hoặc nhóm nào để copy.
-                      </p>
-                    )}
-                </div>
-              </div>
-            )}
+              </button>
+            </ActionTip>
+            <ActionTip
+              label="Xem trước tiến độ"
+              description="Mở hộp thoại xem trước toàn bộ nội dung bảng tiến độ trước khi copy."
+            >
+              <button
+                onClick={() =>
+                  openProgressPreview("full", `${list.name} (Full tiến độ)`, {})
+                }
+                disabled={loadingScopeKey === "full"}
+                className="ios-press rounded-xl bg-white border border-black/[0.08] px-2.5 py-2 text-xs font-medium text-[#6e6e73] shadow-xs hover:bg-[#f5f5f7]"
+              >
+                Xem
+              </button>
+            </ActionTip>
           </div>
-          <button
-            onClick={() => setShowAiUpdateModal(true)}
-            className="ios-press flex items-center gap-1.5 rounded-xl bg-[#5856d6]/12 px-3 py-2 text-xs font-semibold text-[#5856d6] hover:bg-[#5856d6]/20"
-            title="Copy Prompt chuẩn cho AI thứ 3 và dán JSON để tự cập nhật tiến độ"
+          <ActionTip
+            label="Cập nhật thành phần (AI)"
+            description="Lấy Prompt AI để thêm, sửa, đổi tên, di chuyển Giai đoạn & Nội dung học, tạo tối thiểu 5 checklist khung (Lý thuyết, Phỏng vấn, Bài tập)."
           >
-            <Bot className="h-3.5 w-3.5" />
-            Cập nhật bằng AI
-          </button>
-          <button
-            onClick={() => setShowImportModal(true)}
-            className="ios-press flex items-center gap-1.5 rounded-xl bg-white border border-black/[0.08] px-3 py-2 text-xs font-medium text-[#1d1d1f] shadow-xs hover:bg-[#f5f5f7]"
+            <button
+              onClick={() => setAiUpdateMode("structure")}
+              className="ios-press flex items-center gap-1.5 rounded-xl bg-[#007aff]/12 px-3 py-2 text-xs font-semibold text-[#007aff] hover:bg-[#007aff]/20"
+            >
+              <Blocks className="h-3.5 w-3.5" />
+              Cập nhật thành phần
+            </button>
+          </ActionTip>
+          <ActionTip
+            label="Học tiếp & Cập nhật tiến độ (AI)"
+            description="Copy Prompt Học tiếp (dán 1 lần vào chat mới) hoặc Kết thúc buổi dự phòng, rồi dán JSON AI trả về để cập nhật Thành thạo, Trạng thái, Checklist & Ngày ôn."
           >
-            <FileSpreadsheet className="h-3.5 w-3.5 text-[#34c759]" />
-            Import
-          </button>
-          <a
-            href={`/api/export/csv?listId=${list._id}`}
-            className="ios-press flex items-center gap-1.5 rounded-xl bg-white border border-black/[0.08] px-3 py-2 text-xs font-medium text-[#1d1d1f] shadow-xs hover:bg-[#f5f5f7]"
+            <button
+              onClick={() => setAiUpdateMode("progress")}
+              className="ios-press flex items-center gap-1.5 rounded-xl bg-[#5856d6]/12 px-3 py-2 text-xs font-semibold text-[#5856d6] hover:bg-[#5856d6]/20"
+            >
+              <Bot className="h-3.5 w-3.5" />
+              Cập nhật tiến độ
+            </button>
+          </ActionTip>
+          <ActionTip
+            label="Import từ bảng tính"
+            description="Dán hoặc tải dữ liệu từ Google Sheets / Excel / CSV để nhập hàng loạt bài học vào bảng."
           >
-            <Download className="h-3.5 w-3.5 text-[#007aff]" />
-            Export CSV
-          </a>
-          <button
-            onClick={() => setShowNewTask(true)}
-            className="ios-press flex items-center gap-1.5 rounded-2xl bg-[#007aff] px-4 py-2 text-xs font-medium text-white shadow-sm hover:bg-[#0066d6]"
+            <button
+              onClick={() => setShowImportModal(true)}
+              className="ios-press flex items-center gap-1.5 rounded-xl bg-white border border-black/[0.08] px-3 py-2 text-xs font-medium text-[#1d1d1f] shadow-xs hover:bg-[#f5f5f7]"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5 text-[#34c759]" />
+              Import
+            </button>
+          </ActionTip>
+          <ActionTip
+            label="Export CSV"
+            description="Tải toàn bộ dữ liệu bảng hiện tại xuống thành file .csv để sao lưu hoặc mở bằng Excel."
           >
-            <Plus className="h-4 w-4" />
-            Thêm Task
-          </button>
+            <a
+              href={`/api/export/csv?listId=${list._id}`}
+              className="ios-press flex items-center gap-1.5 rounded-xl bg-white border border-black/[0.08] px-3 py-2 text-xs font-medium text-[#1d1d1f] shadow-xs hover:bg-[#f5f5f7]"
+            >
+              <Download className="h-3.5 w-3.5 text-[#007aff]" />
+              Export CSV
+            </a>
+          </ActionTip>
+          <ActionTip
+            label="Thêm Task mới"
+            description="Tạo thủ công một nội dung học / task mới và chọn giai đoạn, trạng thái, checklist ban đầu."
+          >
+            <button
+              onClick={() => setShowNewTask(true)}
+              className="ios-press flex items-center gap-1.5 rounded-2xl bg-[#007aff] px-4 py-2 text-xs font-medium text-white shadow-sm hover:bg-[#0066d6]"
+            >
+              <Plus className="h-4 w-4" />
+              Thêm Task
+            </button>
+          </ActionTip>
         </div>
       </div>
 
@@ -1051,55 +658,80 @@ export function ListTasksView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-xl border border-black/[0.08] bg-white px-3 py-1.5 text-xs text-[#1d1d1f]"
+          <ActionTip
+            label="Lọc theo trạng thái"
+            description="Chỉ hiển thị các bài học đang ở trạng thái bạn chọn (Chưa học, Đang học, Ôn tập, Hoàn thành...)."
           >
-            <option value="">Tất cả trạng thái</option>
-            {statuses.map((s) => (
-              <option key={s._id} value={s._id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="rounded-xl border border-black/[0.08] bg-white px-3 py-1.5 text-xs text-[#1d1d1f]"
+            >
+              <option value="">Tất cả trạng thái</option>
+              {statuses.map((s) => (
+                <option key={s._id} value={s._id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </ActionTip>
 
-          <button
-            onClick={() => setShowArchived((v) => !v)}
-            className={`rounded-xl border px-3 py-1.5 text-xs font-medium flex items-center gap-1 ${
-              showArchived
-                ? "border-[#007aff] bg-[#007aff]/10 text-[#007aff]"
-                : "border-black/[0.08] bg-white text-[#6e6e73]"
-            }`}
+          <ActionTip
+            label="Hiện mục đã lưu trữ"
+            description="Bật/tắt hiển thị các bài học đã được lưu trữ (ẩn khỏi bảng chính nhưng vẫn giữ lịch sử)."
           >
-            <Archive className="h-3.5 w-3.5" />
-            {showArchived ? "Đang hiện lưu trữ" : "Lưu trữ"}
-          </button>
-
-          <button
-            onClick={() => setShowGroupInput((v) => !v)}
-            className="rounded-xl border border-black/[0.08] bg-white px-3 py-1.5 text-xs font-medium text-[#1d1d1f] flex items-center gap-1 hover:bg-[#f5f5f7]"
-          >
-            <FolderPlus className="h-3.5 w-3.5 text-[#86868b]" />
-            + Nhóm
-          </button>
-
-          <button
-            onClick={() => setShowCustomFieldsModal(true)}
-            className="rounded-xl border border-black/[0.08] bg-white px-3 py-1.5 text-xs font-medium text-[#1d1d1f] flex items-center gap-1 hover:bg-[#f5f5f7]"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-[#86868b]" />
-            Custom Fields
-          </button>
-
-          {activeView && (
             <button
-              onClick={() => setShowColumnsModal(true)}
+              onClick={() => setShowArchived((v) => !v)}
+              className={`rounded-xl border px-3 py-1.5 text-xs font-medium flex items-center gap-1 ${
+                showArchived
+                  ? "border-[#007aff] bg-[#007aff]/10 text-[#007aff]"
+                  : "border-black/[0.08] bg-white text-[#6e6e73]"
+              }`}
+            >
+              <Archive className="h-3.5 w-3.5" />
+              {showArchived ? "Đang hiện lưu trữ" : "Lưu trữ"}
+            </button>
+          </ActionTip>
+
+          <ActionTip
+            label="Thêm Giai đoạn / Nhóm"
+            description="Tạo một nhóm mới (ví dụ: Method, C# Core, OOP) để phân loại các bài học trong bảng."
+          >
+            <button
+              onClick={() => setShowGroupInput((v) => !v)}
               className="rounded-xl border border-black/[0.08] bg-white px-3 py-1.5 text-xs font-medium text-[#1d1d1f] flex items-center gap-1 hover:bg-[#f5f5f7]"
             >
-              <Columns3 className="h-3.5 w-3.5 text-[#86868b]" />
-              Cột ({visibleColumns.length})
+              <FolderPlus className="h-3.5 w-3.5 text-[#86868b]" />
+              + Nhóm
             </button>
+          </ActionTip>
+
+          <ActionTip
+            label="Quản lý Custom Fields"
+            description="Tạo hoặc chỉnh sửa các cột dữ liệu tùy chỉnh riêng cho bảng này (chữ, số, chọn một/nhiều, ngày)."
+          >
+            <button
+              onClick={() => setShowCustomFieldsModal(true)}
+              className="rounded-xl border border-black/[0.08] bg-white px-3 py-1.5 text-xs font-medium text-[#1d1d1f] flex items-center gap-1 hover:bg-[#f5f5f7]"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[#86868b]" />
+              Custom Fields
+            </button>
+          </ActionTip>
+
+          {activeView && (
+            <ActionTip
+              label="Ẩn / Hiện cột"
+              description="Chọn những cột thông tin nào được hiển thị trên bảng (Thành thạo, Trạng thái, Checklist, Ngày ôn...)."
+            >
+              <button
+                onClick={() => setShowColumnsModal(true)}
+                className="rounded-xl border border-black/[0.08] bg-white px-3 py-1.5 text-xs font-medium text-[#1d1d1f] flex items-center gap-1 hover:bg-[#f5f5f7]"
+              >
+                <Columns3 className="h-3.5 w-3.5 text-[#86868b]" />
+                Cột ({visibleColumns.length})
+              </button>
+            </ActionTip>
           )}
         </div>
       </div>
@@ -1254,12 +886,13 @@ export function ListTasksView({
         />
       )}
 
-      {showAiUpdateModal && (
+      {aiUpdateMode !== null && (
         <AiUpdateModal
           listId={list._id}
+          initialMode={aiUpdateMode}
           groups={groups}
           tasks={tasks}
-          onClose={() => setShowAiUpdateModal(false)}
+          onClose={() => setAiUpdateMode(null)}
           onApplied={loadListData}
         />
       )}

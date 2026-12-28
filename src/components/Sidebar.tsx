@@ -11,6 +11,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Archive,
   BookMarked,
+  BookOpen,
   CalendarCheck,
   ChevronDown,
   ChevronRight,
@@ -213,6 +214,19 @@ export function Sidebar({
         >
           <Sparkles className="h-4 w-4" />
           Prompt Learn
+        </Link>
+
+        <Link
+          href="/guide"
+          onClick={onNavigate}
+          className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition ${
+            pathname.startsWith("/guide")
+              ? "bg-[#007aff] text-white shadow-sm"
+              : "text-[#1d1d1f] dark:text-[#e3e3e3] hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
+          }`}
+        >
+          <BookOpen className="h-4 w-4" />
+          Cách sử dụng
         </Link>
       </div>
 

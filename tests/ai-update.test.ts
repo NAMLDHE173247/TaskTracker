@@ -5,6 +5,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import mongoose from "mongoose";
 import { connectDB } from "@/lib/db/mongoose";
 import {
+  Group,
   LearningRecord,
   LearningSession,
   List,
@@ -20,9 +21,12 @@ import {
 import { createTask } from "@/lib/services/tasks";
 import {
   applyAiProgressUpdate,
+  applyAiStructureUpdate,
   extractJsonFromAiResponse,
   generateAiProgressPrompt,
+  generateAiStructurePrompt,
   previewAiProgressUpdate,
+  previewAiStructureUpdate,
 } from "@/lib/services/ai-update";
 
 describe("AI Progress Update via Prompt & JSON", () => {
@@ -64,6 +68,7 @@ describe("AI Progress Update via Prompt & JSON", () => {
           ? LearningSession.deleteMany({ _id: createdSessionId })
           : Promise.resolve(),
         Task.deleteMany({ workspaceId: wsId }),
+        Group.deleteMany({ workspaceId: wsId }),
         ListView.deleteMany({ listId }),
         Status.deleteMany({ workspaceId: wsId }),
         List.deleteMany({ workspaceId: wsId }),
@@ -137,5 +142,53 @@ describe("AI Progress Update via Prompt & JSON", () => {
     const recs = await LearningRecord.find({ taskId }).lean();
     expect(recs.length).toBe(1);
     expect(recs[0].results).toBe("Tự viết được với 1 gợi ý nhỏ");
+  });
+
+  it("generates structure prompt, previews, and applies groups & tasks structure updates", async () => {
+    const { prompt } = await generateAiStructurePrompt(listId);
+    expect(prompt).toContain("cấu trúc bảng học");
+    expect(prompt).toContain("Method & Ref/Out");
+    expect(prompt).toContain("groupName");
+
+    const aiStructureResponse = `\`\`\`json
+    {
+      "summary": "Tạo giai đoạn C# Core và OOP, di chuyển bài cũ",
+      "groups": [
+        { "action": "create", "name": "C# Core", "position": 0 }
+      ],
+      "tasks": [
+        {
+          "action": "update",
+          "taskId": "${taskId}",
+          "title": "Method & Ref/Out",
+          "newTitle": "Hàm & Phương thức (Method)",
+          "groupName": "C# Core",
+          "addChecklistItems": ["Out vs Ref"]
+        },
+        {
+          "action": "create",
+          "title": "Class & Object",
+          "groupName": "OOP",
+          "checklistItems": ["Khởi tạo instance", "Constructor"]
+        }
+      ]
+    }
+    \`\`\``;
+
+    const preview = await previewAiStructureUpdate(listId, aiStructureResponse);
+    expect(preview.mode).toBe("structure");
+    expect(preview.groupChanges.length).toBe(1);
+    expect(preview.taskChanges.length).toBe(2);
+    expect(preview.taskChanges[1].willCreateGroup).toBe(true);
+
+    const applied = await applyAiStructureUpdate(listId, preview.payload);
+    expect(applied.mode).toBe("structure");
+    expect(applied.createdGroups).toBe(2);
+    expect(applied.updatedTasks).toBe(1);
+    expect(applied.createdTasks).toBe(1);
+
+    const updatedTask = await Task.findById(taskId).lean();
+    expect(updatedTask?.title).toBe("Hàm & Phương thức (Method)");
+    expect(updatedTask?.checklistItems.length).toBe(5);
   });
 });
