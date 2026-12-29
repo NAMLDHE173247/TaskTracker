@@ -867,7 +867,14 @@ const aiStructureSchema = z
 export type AiStructurePayload = z.infer<typeof aiStructureSchema>;
 
 export function parseAiStructurePayload(rawText: string): AiStructurePayload {
-  const parsedData = parseAiStructurePayload(rawText);
+  const parsedJson = extractJsonFromAiResponse(rawText);
+  const parsed = aiStructureSchema.safeParse(parsedJson);
+  if (!parsed.success) {
+    throw new BadRequestError(
+      "JSON không đúng cấu trúc yêu cầu",
+      parsed.error.issues
+    );
+  }
   return parsed.data;
 }
 
