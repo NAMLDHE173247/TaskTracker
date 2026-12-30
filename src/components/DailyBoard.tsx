@@ -8,6 +8,7 @@ import { LoadingPanel } from "./LoadingPanel";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Ban,
   BookOpen,
   Calendar,
   ChartColumn,
@@ -31,6 +32,7 @@ import {
   CALENDAR_STORAGE_KEYS,
   getCalendarColorVars,
   readCalendarColorMode,
+  readCalendarShowBorder,
   readCalendarTaskColors,
   resolveEventColor,
   writeCalendarTaskColors,
@@ -191,6 +193,7 @@ export function DailyBoard({
   const [listColorTaskId, setListColorTaskId] = useState<string | null>(null);
   const [colorMode, setColorMode] = useState<CalendarColorMode>("auto");
   const [taskColors, setTaskColors] = useState<Record<string, CalendarColorId>>({});
+  const [showBorder, setShowBorder] = useState(true);
   const [calendarFontSize, setCalendarFontSize] =
     useState<CalendarFontSize>("md");
   const [hourHeight, setHourHeight] = useState<number>(80);
@@ -202,6 +205,7 @@ export function DailyBoard({
   const loadCalendarPrefs = useCallback(() => {
     setColorMode(readCalendarColorMode());
     setTaskColors(readCalendarTaskColors());
+    setShowBorder(readCalendarShowBorder());
     try {
       const savedSize = localStorage.getItem(CALENDAR_STORAGE_KEYS.fontSize);
       setCalendarFontSize(
@@ -226,6 +230,15 @@ export function DailyBoard({
     window.addEventListener(PREFS_CHANGE_EVENT, loadCalendarPrefs);
     return () => window.removeEventListener(PREFS_CHANGE_EVENT, loadCalendarPrefs);
   }, [loadCalendarPrefs]);
+
+  function updateShowBorder(next: boolean) {
+    setShowBorder(next);
+    try {
+      localStorage.setItem(CALENDAR_STORAGE_KEYS.showBorder, String(next));
+    } catch {
+      // ignore
+    }
+  }
 
   function updateColorMode(mode: CalendarColorMode) {
     setColorMode(mode);
@@ -1060,36 +1073,81 @@ export function DailyBoard({
                   <div className="flex items-center justify-between text-xs font-medium text-[#1d1d1f] dark:text-[#e3e3e3]">
                     <span>Màu nền ô lịch</span>
                     <span className="text-[11px] text-[#86868b] dark:text-[#9aa0a6]">
-                      {colorMode === "auto" ? "Đa sắc" : "1 màu"}
+                      {colorMode === "auto"
+                        ? "Đa sắc"
+                        : colorMode === "none"
+                          ? "Không màu"
+                          : "1 màu"}
                     </span>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => updateColorMode("auto")}
-                    className={`flex w-full items-center justify-between rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                      colorMode === "auto"
-                        ? "border-[#007aff] bg-[#007aff]/10 text-[#007aff] dark:border-[#8ab4f8] dark:bg-[#8ab4f8]/15 dark:text-[#bfdbfe]"
-                        : "border-black/[0.08] dark:border-white/[0.12] text-[#1d1d1f] dark:text-[#e3e3e3] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
-                    }`}
-                  >
-                    <span>Tự động nhiều màu</span>
-                    <span className="flex items-center -space-x-1">
-                      {["#60a5fa", "#34d399", "#a78bfa", "#fb923c", "#f472b6"].map((c) => (
-                        <span
-                          key={c}
-                          className="h-2.5 w-2.5 rounded-full ring-1 ring-white dark:ring-[#282a2c]"
-                          style={{ backgroundColor: c }}
-                        />
-                      ))}
-                    </span>
-                  </button>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => updateColorMode("auto")}
+                      className={`flex items-center justify-between rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition ${
+                        colorMode === "auto"
+                          ? "border-[#007aff] bg-[#007aff]/10 text-[#007aff] dark:border-[#8ab4f8] dark:bg-[#8ab4f8]/15 dark:text-[#bfdbfe]"
+                          : "border-black/[0.08] dark:border-white/[0.12] text-[#1d1d1f] dark:text-[#e3e3e3] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                      }`}
+                    >
+                      <span>Đa sắc</span>
+                      <span className="flex items-center -space-x-1">
+                        {["#60a5fa", "#34d399", "#a78bfa", "#fb923c"].map((c) => (
+                          <span
+                            key={c}
+                            className="h-2 w-2 rounded-full ring-1 ring-white dark:ring-[#282a2c]"
+                            style={{ backgroundColor: c }}
+                          />
+                        ))}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateColorMode("none")}
+                      className={`flex items-center justify-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition ${
+                        colorMode === "none"
+                          ? "border-[#007aff] bg-[#007aff]/10 text-[#007aff] dark:border-[#8ab4f8] dark:bg-[#8ab4f8]/15 dark:text-[#bfdbfe]"
+                          : "border-black/[0.08] dark:border-white/[0.12] text-[#1d1d1f] dark:text-[#e3e3e3] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                      }`}
+                    >
+                      <Ban className="h-3 w-3" />
+                      <span>Không màu</span>
+                    </button>
+                  </div>
 
                   <CalendarColorSwatches
-                    selected={colorMode === "auto" ? null : colorMode}
+                    selected={
+                      colorMode === "auto" || colorMode === "none"
+                        ? null
+                        : colorMode
+                    }
                     ringOffsetClass="dark:ring-offset-[#282a2c]"
                     onSelect={(id) => updateColorMode(id)}
                   />
+
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-xs font-medium text-[#1d1d1f] dark:text-[#e3e3e3]">
+                      Hiển thị viền
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={showBorder}
+                      onClick={() => updateShowBorder(!showBorder)}
+                      className={`relative inline-flex h-[20px] w-9 shrink-0 items-center rounded-full transition-colors ${
+                        showBorder
+                          ? "bg-[#007aff]"
+                          : "bg-black/[0.18] dark:bg-white/[0.22]"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                          showBorder ? "translate-x-[18px]" : "translate-x-[2px]"
+                        }`}
+                      />
+                    </button>
+                  </div>
 
                   <button
                     type="button"
@@ -1288,6 +1346,7 @@ export function DailyBoard({
           showCompleted={showCompleted}
           colorMode={colorMode}
           taskColors={taskColors}
+          showBorder={showBorder}
           onSetTaskColor={updateTaskColor}
           onSelectDate={(d) => setSelectedDate(d)}
           onSwitchToDay={(d) => {
@@ -1316,7 +1375,9 @@ export function DailyBoard({
                   ? (getCalendarColorVars(preset) as React.CSSProperties)
                   : undefined
               }
-              className={`relative rounded-2xl border px-4 py-2.5 transition-colors ${
+              className={`relative rounded-2xl px-4 py-2.5 transition-colors ${
+                showBorder ? "border" : "border-0"
+              } ${
                 colorPickerOpen ? "z-30" : "z-0"
               } ${
                 occ.isCompleted
@@ -1525,6 +1586,8 @@ export function DailyBoard({
                       </div>
                       <CalendarColorSwatches
                         selected={taskColors[occ.taskId] ?? null}
+                        includeNone
+                        columnsClass="grid-cols-5 gap-1.5"
                         onSelect={(id) => {
                           updateTaskColor(occ.taskId, id);
                           setListColorTaskId(null);

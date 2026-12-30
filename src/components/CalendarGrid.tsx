@@ -201,6 +201,7 @@ export function CalendarGrid({
   showCompleted,
   colorMode = "auto",
   taskColors = {},
+  showBorder = true,
   onSetTaskColor,
   onSelectDate,
   onSwitchToDay,
@@ -220,6 +221,7 @@ export function CalendarGrid({
   showCompleted: boolean;
   colorMode?: CalendarColorMode;
   taskColors?: Record<string, CalendarColorId>;
+  showBorder?: boolean;
   onSetTaskColor?: (taskId: string, color: CalendarColorId | null) => void;
   onSelectDate: (dateStr: string) => void;
   onSwitchToDay: (dateStr: string) => void;
@@ -656,13 +658,15 @@ export function CalendarGrid({
                             ? (getCalendarColorVars(preset, ev.isPlanned) as React.CSSProperties)
                             : undefined
                         }
-                        className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium ${
+                        className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                          showBorder ? "border" : "border-0"
+                        } ${
                           ev.isDeclined
                             ? "border-dashed border-[#ff9500]/60 text-[#ff9500] bg-[#ff9500]/10"
                             : ev.isCompleted
                               ? "border-[#34c759]/40 bg-[#34c759]/18 text-[#1d7a34] dark:text-[#a7f3d0] line-through opacity-80"
                               : ev.isPlanned
-                                ? "cal-event-tinted border-dashed"
+                                ? `cal-event-tinted ${showBorder ? "border-dashed" : ""}`
                                 : "cal-event-tinted"
                         }`}
                       >
@@ -804,11 +808,13 @@ export function CalendarGrid({
                         ...tintVars,
                       }}
                       title={`${ev.title} · ${timeLabel}`}
-                      className={`group absolute z-10 rounded-md px-1.5 leading-tight overflow-hidden flex flex-col transition border ${compact ? "justify-center text-[11px]" : "py-1 " + fs.eventText} ${
+                      className={`group absolute z-10 rounded-md px-1.5 leading-tight overflow-hidden flex flex-col transition ${
+                        showBorder ? "border" : "border-0"
+                      } ${compact ? "justify-center text-[11px]" : "py-1 " + fs.eventText} ${
                         ev.isCompleted
                           ? "bg-[#34c759]/18 dark:bg-[#2ea043]/22 text-[#1d7a34] dark:text-[#a7f3d0] border-[#34c759]/45"
                           : ev.isPlanned
-                            ? "cal-event-tinted border-dashed"
+                            ? `cal-event-tinted ${showBorder ? "border-dashed" : ""}`
                             : "cal-event-tinted"
                       }`}
                     >
@@ -908,6 +914,8 @@ export function CalendarGrid({
             </div>
             <CalendarColorSwatches
               selected={taskColors[eventMenu.taskId] ?? null}
+              includeNone
+              columnsClass="grid-cols-5 gap-1.5"
               onSelect={(id) => {
                 onSetTaskColor?.(eventMenu.taskId, id);
                 setEventMenu(null);

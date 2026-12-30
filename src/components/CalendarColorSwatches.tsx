@@ -1,5 +1,6 @@
 "use client";
 
+import { Ban } from "lucide-react";
 import {
   CALENDAR_COLOR_PRESETS,
   getCalendarColorVars,
@@ -14,6 +15,7 @@ export function CalendarColorSwatches({
   disabled = false,
   ringOffsetClass = "dark:ring-offset-[#202124]",
   titlePrefix,
+  includeNone = false,
 }: {
   selected?: CalendarColorId | null;
   onSelect: (id: CalendarColorId) => void;
@@ -22,6 +24,7 @@ export function CalendarColorSwatches({
   disabled?: boolean;
   ringOffsetClass?: string;
   titlePrefix?: string;
+  includeNone?: boolean;
 }) {
   return (
     <div className={`grid ${columnsClass}`}>
@@ -51,6 +54,23 @@ export function CalendarColorSwatches({
           </button>
         );
       })}
+      {includeNone && (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onSelect("none")}
+          title={titlePrefix ? `${titlePrefix} Không màu` : "Không màu"}
+          aria-label="Không màu"
+          aria-pressed={selected === "none"}
+          className={`flex ${swatchHeightClass} items-center justify-center rounded-lg border border-black/[0.14] dark:border-white/[0.18] bg-transparent text-[#6e6e73] dark:text-[#9aa0a6] transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06] disabled:opacity-35 ${
+            selected === "none"
+              ? `ring-2 ring-offset-1 ring-[#007aff] ${ringOffsetClass}`
+              : ""
+          }`}
+        >
+          <Ban className="h-3.5 w-3.5" />
+        </button>
+      )}
     </div>
   );
 }

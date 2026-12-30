@@ -97,7 +97,8 @@ export function EditDailyItem({
             </div>
             <CalendarColorSwatches
               selected={color}
-              columnsClass="grid-cols-8 gap-1.5"
+              includeNone
+              columnsClass="grid-cols-9 gap-1.5"
               swatchHeightClass="h-8"
               onSelect={(id) => onChangeColor(color === id ? null : id)}
             />

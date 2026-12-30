@@ -1,4 +1,5 @@
 export type CalendarColorId =
+  | "none"
   | "sky"
   | "mint"
   | "lavender"
@@ -131,9 +132,24 @@ export const CALENDAR_COLOR_PRESETS: CalendarColorPreset[] = [
   },
 ];
 
-const PRESET_MAP = new Map<CalendarColorId, CalendarColorPreset>(
-  CALENDAR_COLOR_PRESETS.map((p) => [p.id, p])
-);
+export const NONE_COLOR_PRESET: CalendarColorPreset = {
+  id: "none",
+  label: "Không màu",
+  swatch: "transparent",
+  lightBg: "transparent",
+  lightBgPlanned: "transparent",
+  lightBorder: "rgba(0, 0, 0, 0.14)",
+  lightText: "#1d1d1f",
+  darkBg: "transparent",
+  darkBgPlanned: "transparent",
+  darkBorder: "rgba(255, 255, 255, 0.18)",
+  darkText: "#e3e3e3",
+};
+
+const PRESET_MAP = new Map<CalendarColorId, CalendarColorPreset>([
+  ["none", NONE_COLOR_PRESET],
+  ...CALENDAR_COLOR_PRESETS.map((p) => [p.id, p] as const),
+]);
 
 export function isValidCalendarColorId(value: string): value is CalendarColorId {
   return PRESET_MAP.has(value as CalendarColorId);
@@ -150,9 +166,19 @@ export function hashTaskColor(taskId: string): CalendarColorPreset {
 export const CALENDAR_STORAGE_KEYS = {
   colorMode: "tasktracker-calendar-color-mode",
   taskColors: "tasktracker-calendar-task-colors",
+  showBorder: "tasktracker-calendar-show-border",
   fontSize: "tasktracker-calendar-fontsize",
   hourHeight: "tasktracker-calendar-hourheight",
 } as const;
+
+export function readCalendarShowBorder(): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    return localStorage.getItem(CALENDAR_STORAGE_KEYS.showBorder) !== "false";
+  } catch {
+    return true;
+  }
+}
 
 export function getCalendarColorVars(
   preset: CalendarColorPreset,

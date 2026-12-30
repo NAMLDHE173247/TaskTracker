@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  Ban,
   Calendar,
   Check,
   ChevronDown,
@@ -16,6 +17,7 @@ import {
 import {
   CALENDAR_STORAGE_KEYS,
   readCalendarColorMode,
+  readCalendarShowBorder,
   readCalendarTaskColors,
   type CalendarColorMode,
 } from "@/lib/domain/calendar-colors";
@@ -59,6 +61,7 @@ export function SystemSettingsModal({
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const [colorMode, setColorMode] = useState<CalendarColorMode>("auto");
+  const [showBorder, setShowBorder] = useState(true);
   const [customColorCount, setCustomColorCount] = useState(0);
   const [fontSize, setFontSize] = useState<FontSizeOption>("md");
   const [hourHeight, setHourHeight] = useState<number>(80);
@@ -66,6 +69,7 @@ export function SystemSettingsModal({
 
   useEffect(() => {
     setColorMode(readCalendarColorMode());
+    setShowBorder(readCalendarShowBorder());
     setCustomColorCount(Object.keys(readCalendarTaskColors()).length);
     try {
       const savedSize = localStorage.getItem(CALENDAR_STORAGE_KEYS.fontSize);
@@ -160,10 +164,21 @@ export function SystemSettingsModal({
     flashNotice("Đã đặt lại màu riêng cho tất cả việc trên lịch.");
   }
 
+  function handleShowBorder(next: boolean) {
+    setShowBorder(next);
+    try {
+      localStorage.setItem(CALENDAR_STORAGE_KEYS.showBorder, String(next));
+    } catch {
+      // ignore
+    }
+    dispatchPrefsChange();
+  }
+
   function handleResetAllPreferences() {
     try {
       localStorage.removeItem(CALENDAR_STORAGE_KEYS.colorMode);
       localStorage.removeItem(CALENDAR_STORAGE_KEYS.taskColors);
+      localStorage.removeItem(CALENDAR_STORAGE_KEYS.showBorder);
       localStorage.removeItem(CALENDAR_STORAGE_KEYS.fontSize);
       localStorage.removeItem(CALENDAR_STORAGE_KEYS.hourHeight);
     } catch {
@@ -171,6 +186,7 @@ export function SystemSettingsModal({
     }
     setPreference("dark");
     setColorMode("auto");
+    setShowBorder(true);
     setCustomColorCount(0);
     setFontSize("md");
     setHourHeight(80);
@@ -328,32 +344,77 @@ export function SystemSettingsModal({
                     Ưu tiên các màu nhạt trong suốt để dễ nhìn xuyên đường kẻ giờ phía sau.
                   </p>
                   <div className="space-y-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => handleColorMode("auto")}
-                      className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                        colorMode === "auto"
-                          ? "border-[#007aff] bg-[#007aff]/10 text-[#007aff] dark:border-[#8ab4f8] dark:bg-[#8ab4f8]/15 dark:text-[#bfdbfe]"
-                          : "border-black/[0.1] dark:border-white/[0.14] text-[#48484a] dark:text-[#d1d5db] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
-                      }`}
-                    >
-                      <span>Tự động nhiều màu</span>
-                      <span className="flex -space-x-1">
-                        {["#60a5fa", "#34d399", "#a78bfa", "#fb923c"].map((c) => (
-                          <span
-                            key={c}
-                            className="h-2.5 w-2.5 rounded-full ring-1 ring-white dark:ring-[#202124]"
-                            style={{ backgroundColor: c }}
-                          />
-                        ))}
-                      </span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleColorMode("auto")}
+                        className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                          colorMode === "auto"
+                            ? "border-[#007aff] bg-[#007aff]/10 text-[#007aff] dark:border-[#8ab4f8] dark:bg-[#8ab4f8]/15 dark:text-[#bfdbfe]"
+                            : "border-black/[0.1] dark:border-white/[0.14] text-[#48484a] dark:text-[#d1d5db] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                        }`}
+                      >
+                        <span>Tự động nhiều màu</span>
+                        <span className="flex -space-x-1">
+                          {["#60a5fa", "#34d399", "#a78bfa", "#fb923c"].map((c) => (
+                            <span
+                              key={c}
+                              className="h-2.5 w-2.5 rounded-full ring-1 ring-white dark:ring-[#202124]"
+                              style={{ backgroundColor: c }}
+                            />
+                          ))}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleColorMode("none")}
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                          colorMode === "none"
+                            ? "border-[#007aff] bg-[#007aff]/10 text-[#007aff] dark:border-[#8ab4f8] dark:bg-[#8ab4f8]/15 dark:text-[#bfdbfe]"
+                            : "border-black/[0.1] dark:border-white/[0.14] text-[#48484a] dark:text-[#d1d5db] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                        }`}
+                      >
+                        <Ban className="h-3.5 w-3.5" />
+                        <span>Không màu</span>
+                      </button>
+                    </div>
                     <CalendarColorSwatches
-                      selected={colorMode === "auto" ? null : colorMode}
+                      selected={
+                        colorMode === "auto" || colorMode === "none"
+                          ? null
+                          : colorMode
+                      }
                       columnsClass="grid-cols-8 gap-1.5"
                       swatchHeightClass="h-8"
                       onSelect={(id) => handleColorMode(id)}
                     />
+                    <div className="flex items-center justify-between pt-2">
+                      <div>
+                        <div className="text-sm font-medium text-[#1d1d1f] dark:text-[#e3e3e3]">
+                          Hiển thị viền ô lịch
+                        </div>
+                        <p className="text-xs text-[#6e6e73] dark:text-[#9aa0a6]">
+                          Tắt để các ô lịch và thẻ việc phẳng, gọn tối giản.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={showBorder}
+                        onClick={() => handleShowBorder(!showBorder)}
+                        className={`relative inline-flex h-[22px] w-10 shrink-0 items-center rounded-full transition-colors ${
+                          showBorder
+                            ? "bg-[#007aff]"
+                            : "bg-black/[0.18] dark:bg-white/[0.22]"
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                            showBorder ? "translate-x-[21px]" : "translate-x-[3px]"
+                          }`}
+                        />
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
