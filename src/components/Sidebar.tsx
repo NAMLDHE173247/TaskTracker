@@ -4,6 +4,7 @@ import { HelpTip } from "./HelpTip";
 
 import dynamic from "next/dynamic";
 import { LoadingPanel } from "./LoadingPanel";
+import { prefetchListBundle } from "@/lib/list-bundle-cache";
 
 import { useState } from "react";
 import Link from "next/link";
@@ -314,6 +315,16 @@ export function Sidebar({
                           <Link
                             href={`/lists/${list._id}`}
                             onClick={onNavigate}
+                            onMouseEnter={() => {
+                              if (list.defaultView !== "daily") {
+                                prefetchListBundle(list._id);
+                              }
+                            }}
+                            onFocus={() => {
+                              if (list.defaultView !== "daily") {
+                                prefetchListBundle(list._id);
+                              }
+                            }}
                             className={`flex flex-1 items-center gap-2 rounded-xl px-2.5 py-1.5 text-[13px] transition min-w-0 ${
                               active
                                 ? "bg-black/[0.07] dark:bg-white/[0.1] font-semibold text-[#1d1d1f] dark:text-white"

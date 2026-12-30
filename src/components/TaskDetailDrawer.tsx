@@ -401,7 +401,7 @@ export function TaskDetailDrawer({
               </div>
 
               {/* Checklist Section */}
-              <div className="rounded-2xl border border-black/[0.07] bg-[#f5f5f7]/60 p-4 space-y-3">
+              <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.08] bg-[#f5f5f7]/60 dark:bg-white/[0.04] p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-[#1d1d1f]">
                     Checklist kiến thức ({progress.completed}/{progress.total})

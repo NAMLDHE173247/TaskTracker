@@ -29,6 +29,7 @@ export async function GET(
         listId: id,
         taskType: "main",
         includeArchived,
+        preview: true,
       }),
       listCustomFields(id),
       listListViews(id),

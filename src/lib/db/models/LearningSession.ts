@@ -57,6 +57,7 @@ const LearningSessionSchema = new Schema<ILearningSession>(
 
 LearningSessionSchema.index({ sessionDate: -1, createdAt: -1 });
 LearningSessionSchema.index({ isArchived: 1, sessionDate: -1 });
+LearningSessionSchema.index({ workspaceId: 1, isArchived: 1, sessionDate: -1 });
 
 export const LearningSession: Model<ILearningSession> =
   mongoose.models.LearningSession ||

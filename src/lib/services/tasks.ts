@@ -76,6 +76,15 @@ export async function getTaskMasteryEvidence(taskId: string) {
     .filter((e) => e.sessionDate !== "");
 }
 
+const PREVIEW_TEXT_LIMIT = 250;
+
+function truncatePreview(value: unknown): string {
+  if (typeof value !== "string") return "";
+  return value.length > PREVIEW_TEXT_LIMIT
+    ? value.slice(0, PREVIEW_TEXT_LIMIT) + "…"
+    : value;
+}
+
 export async function listTasks(filters: {
   workspaceId?: string;
   listId?: string;
@@ -84,6 +93,7 @@ export async function listTasks(filters: {
   taskType?: "main" | "daily";
   includeArchived?: boolean;
   compact?: boolean;
+  preview?: boolean;
 }) {
   await connectDB();
   const query: Record<string, unknown> = filters.includeArchived
@@ -151,12 +161,24 @@ export async function listTasks(filters: {
 
   const ruleMap = new Map(rules.map((r) => [String(r.taskId), r]));
 
-  return tasks.map((task) => ({
-    ...task,
-    checklistProgress: computeChecklistProgress(task.checklistItems),
-    latestResult: latestMap.get(String(task._id)) ?? "",
-    recurrence: ruleMap.get(String(task._id)) ?? null,
-  }));
+  return tasks.map((task) => {
+    const checklistProgress = computeChecklistProgress(task.checklistItems);
+    const base = {
+      ...task,
+      checklistProgress,
+      latestResult: latestMap.get(String(task._id)) ?? "",
+      recurrence: ruleMap.get(String(task._id)) ?? null,
+    };
+    if (!filters.preview) return base;
+    return {
+      ...base,
+      description: truncatePreview(task.description),
+      knowledge: truncatePreview(task.knowledge),
+      practice: truncatePreview(task.practice),
+      notes: truncatePreview(task.notes),
+      checklistItems: [],
+    };
+  });
 }
 
 export async function getTaskById(id: string) {

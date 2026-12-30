@@ -119,7 +119,7 @@ export function StatusManagerModal({
           {statuses.map((st) => (
             <div
               key={st._id}
-              className="rounded-2xl border border-black/[0.06] bg-[#f5f5f7]/70 px-3.5 py-2.5"
+              className="rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-[#f5f5f7]/70 dark:bg-white/[0.04] px-3.5 py-2.5"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
@@ -130,7 +130,7 @@ export function StatusManagerModal({
                   <span className="text-sm font-medium text-[#1d1d1f]">
                     {st.name}
                   </span>
-                  <span className="rounded-full bg-black/[0.06] px-2 py-0.5 text-[11px] text-[#6e6e73]">
+                  <span className="rounded-full bg-black/[0.06] dark:bg-white/[0.08] px-2 py-0.5 text-[11px] text-[#6e6e73]">
                     {st.category}
                   </span>
                 </div>

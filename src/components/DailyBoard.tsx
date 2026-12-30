@@ -226,6 +226,7 @@ export function DailyBoard({
   const [dayEdit, setDayEdit] = useState<DayEdit | null>(null);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  const [noteErrors, setNoteErrors] = useState<Record<string, string>>({});
   const [journalPrompt, setJournalPrompt] = useState<{
     taskId: string;
     taskTitle: string;
@@ -545,11 +546,30 @@ export function DailyBoard({
 
   async function saveOccurrenceNote(occId: string) {
     if (noteDrafts[occId] === undefined) return;
-    await fetch(`/api/daily/${occId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ note: noteDrafts[occId] ?? "" }),
+    setNoteErrors((prev) => {
+      if (!prev[occId]) return prev;
+      const next = { ...prev };
+      delete next[occId];
+      return next;
     });
+    try {
+      const res = await fetch(`/api/daily/${occId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ note: noteDrafts[occId] ?? "" }),
+      });
+      if (!res.ok) {
+        setNoteErrors((prev) => ({
+          ...prev,
+          [occId]: "Không lưu được ghi chú. Vui lòng thử lại.",
+        }));
+      }
+    } catch {
+      setNoteErrors((prev) => ({
+        ...prev,
+        [occId]: "Lỗi mạng khi lưu ghi chú. Dữ liệu chưa được lưu.",
+      }));
+    }
   }
 
   async function handleBackfill(taskId: string, dateStr = selectedDate) {
@@ -1158,19 +1178,38 @@ export function DailyBoard({
                     )}
 
                     {/* Daily note */}
-                    <div className="pt-1.5">
+                    <div className="pt-1.5 space-y-1">
                       <input
                         value={noteDrafts[occ._id] ?? occ.note ?? ""}
-                        onChange={(e) =>
+                        onChange={(e) => {
                           setNoteDrafts((p) => ({
                             ...p,
                             [occ._id]: e.target.value,
-                          }))
-                        }
+                          }));
+                          if (noteErrors[occ._id]) {
+                            setNoteErrors((p) => {
+                              const next = { ...p };
+                              delete next[occ._id];
+                              return next;
+                            });
+                          }
+                        }}
                         onBlur={() => saveOccurrenceNote(occ._id)}
                         placeholder="Ghi chú riêng cho ngày này..."
                         className="w-full rounded-xl bg-[#f5f5f7]/70 dark:bg-white/[0.05] px-3 py-1.5 text-xs text-[#1d1d1f] dark:text-[#e3e3e3] placeholder:text-[#aeaeb2] dark:placeholder:text-[#787d84] focus:bg-[#f5f5f7] dark:focus:bg-white/[0.08] focus:outline-none"
                       />
+                      {noteErrors[occ._id] && (
+                        <div role="alert" className="flex items-center justify-between gap-2 px-1 text-[11px] text-red-500">
+                          <span>{noteErrors[occ._id]}</span>
+                          <button
+                            type="button"
+                            onClick={() => saveOccurrenceNote(occ._id)}
+                            className="shrink-0 underline hover:opacity-80"
+                          >
+                            Thử lại
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>

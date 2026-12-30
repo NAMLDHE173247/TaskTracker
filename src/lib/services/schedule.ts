@@ -2,18 +2,20 @@ import mongoose, { type ClientSession } from "mongoose";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { connectDB, withTransaction } from "@/lib/db/mongoose";
-import { CustomField, List, RecurrenceRule, Task, TaskOccurrence, Workspace } from "@/lib/db/models";
+import { CustomField, Group, List, MasteryLevel, RecurrenceRule, Status, Task, TaskOccurrence, Workspace } from "@/lib/db/models";
 import { calendarDateSchema, objectIdSchema, timeOfDaySchema } from "@/lib/domain/validation";
-import { getTodayDateString, shiftDateString } from "@/lib/domain/dates";
+import { diffDays, getTodayDateString, shiftDateString } from "@/lib/domain/dates";
 import { doesRuleMatchDate } from "@/lib/domain/recurrence";
-import { schedulePeriod, type ScheduleChange, type ScheduleFields } from "@/lib/domain/schedule";
+import { schedulePeriod, type ScheduleChange, type ScheduleFields, type WorkspaceGoalRow } from "@/lib/domain/schedule";
 import { BadRequestError, ConflictError, NotFoundError } from "./errors";
 import { activeRulesInRange } from "./recurrence-query";
 
 const scopeSchema = z.object({
   listId: objectIdSchema,
   date: calendarDateSchema,
-  scope: z.enum(["day", "week", "month"]),
+  scope: z.enum(["day", "week", "month", "custom"]),
+  startDate: calendarDateSchema.optional(),
+  endDate: calendarDateSchema.optional(),
 });
 const rowSchema = z.object({
   taskId: objectIdSchema.optional(),
@@ -25,7 +27,10 @@ const rowSchema = z.object({
 }).strict();
 
 export const scheduleSchema = z.discriminatedUnion("action", [
-  scopeSchema.extend({ action: z.literal("read") }),
+  scopeSchema.extend({
+    action: z.literal("read"),
+    sourceListIds: z.array(objectIdSchema).max(30).optional(),
+  }),
   scopeSchema.extend({ action: z.literal("preview"), items: z.array(rowSchema).min(1).max(1000) }),
   scopeSchema.extend({
     action: z.literal("apply"), items: z.array(rowSchema).min(1).max(1000), token: z.string().length(64),
@@ -50,7 +55,18 @@ function fieldsOf(source: ScheduleFields): ScheduleFields {
 
 async function processSchedule(input: Request, session: ClientSession | null) {
   const { date, listId, scope } = input;
-  const { start, end } = schedulePeriod(date, scope);
+  if (scope === "custom") {
+    if (!input.startDate || !input.endDate) {
+      throw new BadRequestError("Vui lòng chọn đầy đủ ngày bắt đầu và ngày kết thúc.");
+    }
+    if (input.startDate > input.endDate) {
+      throw new BadRequestError("Ngày bắt đầu không được sau ngày kết thúc.");
+    }
+    if (diffDays(input.startDate, input.endDate) > 30) {
+      throw new BadRequestError("Khoảng thời gian tùy chỉnh tối đa là 31 ngày.");
+    }
+  }
+  const { start, end } = schedulePeriod(date, scope, input.startDate, input.endDate);
   const today = getTodayDateString();
   const editId = input.action === "edit" ? input.item.taskId : undefined;
   async function loadList() {
@@ -111,9 +127,86 @@ async function processSchedule(input: Request, session: ClientSession | null) {
     // Private notes and checklist content stay out of the external chat prompt.
     const rows = [...entries.values()].map(({ date, taskId, fields }) => ({
       date, taskId, title: fields.title, startTime: fields.startTime, endTime: fields.endTime,
-    }));
-    return { rows: rows.sort((a, b) => a.date.localeCompare(b.date) ||
-      (a.startTime ?? "99:99").localeCompare(b.startTime ?? "99:99")) };
+    })).sort((a, b) => a.date.localeCompare(b.date) ||
+      (a.startTime ?? "99:99").localeCompare(b.startTime ?? "99:99"));
+
+    if (!input.sourceListIds?.length) {
+      return { rows };
+    }
+
+    const sourceLists = await List.find({
+      _id: { $in: input.sourceListIds },
+      isArchived: false,
+    }).select("name workspaceId").lean();
+    const wsIds = [...new Set(sourceLists.map((l) => l.workspaceId))];
+    const [sourceWorkspaces, sourceGroups, sourceStatuses, masteryLevels] = await Promise.all([
+      Workspace.find({ _id: { $in: wsIds }, isArchived: false }).select("name").lean(),
+      Group.find({ listId: { $in: sourceLists.map((l) => l._id) }, isArchived: false }).select("name position").lean(),
+      Status.find({ workspaceId: { $in: wsIds } }).select("name category").lean(),
+      MasteryLevel.find({}).select("level name").lean(),
+    ]);
+
+    const wsMap = new Map(sourceWorkspaces.map((w) => [String(w._id), w.name]));
+    const activeListMap = new Map(
+      sourceLists
+        .filter((l) => wsMap.has(String(l.workspaceId)))
+        .map((l) => [String(l._id), l])
+    );
+    const groupMap = new Map(sourceGroups.map((g) => [String(g._id), g]));
+    const statusMap = new Map(sourceStatuses.map((s) => [String(s._id), s]));
+    const masteryMap = new Map(masteryLevels.map((m) => [m.level, m.name]));
+
+    const mainTasks = activeListMap.size
+      ? await Task.find({
+          listId: { $in: [...activeListMap.keys()] },
+          taskType: "main",
+          isArchived: false,
+        })
+          .select("workspaceId listId groupId statusId masteryLevel title nextReviewDate position")
+          .sort({ position: 1 })
+          .lean()
+      : [];
+
+    const reviewCutoff = shiftDateString(end, 3);
+    const prioritizedTasks = mainTasks.filter((t) => {
+      const st = t.statusId ? statusMap.get(String(t.statusId)) : undefined;
+      const isDone = st?.category === "done";
+      const needsReviewSoon = Boolean(t.nextReviewDate && t.nextReviewDate <= reviewCutoff);
+      return !isDone || needsReviewSoon;
+    });
+
+    prioritizedTasks.sort((a, b) => {
+      const aRev = a.nextReviewDate ?? "9999-99-99";
+      const bRev = b.nextReviewDate ?? "9999-99-99";
+      if (aRev !== bRev) return aRev.localeCompare(bRev);
+      return a.position - b.position;
+    });
+
+    const MAX_WORKSPACE_GOALS = 150;
+    const sliced = prioritizedTasks.slice(0, MAX_WORKSPACE_GOALS);
+    const workspaceGoals: WorkspaceGoalRow[] = sliced.map((t) => {
+      const listDoc = activeListMap.get(String(t.listId));
+      const wsName = listDoc ? (wsMap.get(String(listDoc.workspaceId)) ?? "") : "";
+      const groupName = t.groupId ? (groupMap.get(String(t.groupId))?.name ?? "Chưa phân nhóm") : "Chưa phân nhóm";
+      const stName = t.statusId ? (statusMap.get(String(t.statusId))?.name ?? "Chưa đặt") : "Chưa đặt";
+      const mName = masteryMap.get(t.masteryLevel) ?? `Mức ${t.masteryLevel}`;
+      return {
+        workspace: wsName,
+        list: listDoc?.name ?? "",
+        group: groupName,
+        title: t.title,
+        status: stName,
+        mastery: mName,
+        nextReviewDate: t.nextReviewDate ?? null,
+      };
+    });
+
+    return {
+      rows,
+      workspaceGoals,
+      workspaceTaskTotal: mainTasks.length,
+      workspaceTaskIncluded: workspaceGoals.length,
+    };
   }
 
   const seen = new Set<string>();
@@ -207,9 +300,31 @@ async function processSchedule(input: Request, session: ClientSession | null) {
   }
   if (writes.length) await TaskOccurrence.bulkWrite(writes, { session });
   if (overrides.size) {
-    await RecurrenceRule.bulkWrite([...overrides].map(([taskId, set]) => ({
-      updateOne: { filter: { taskId }, update: { $set: set } },
-    })), { session });
+    const pruneBefore = shiftDateString(today, -60);
+    const ruleByTaskId = new Map(rules.map((r) => [String(r.taskId), r]));
+    await RecurrenceRule.bulkWrite(
+      [...overrides].map(([taskId, set]) => {
+        const existingOverrides = ruleByTaskId.get(taskId)?.overrides;
+        const unset: Record<string, ""> = {};
+        if (existingOverrides && typeof existingOverrides === "object") {
+          for (const dateKey of Object.keys(existingOverrides)) {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(dateKey) && dateKey < pruneBefore) {
+              unset["overrides." + dateKey] = "";
+            }
+          }
+        }
+        return {
+          updateOne: {
+            filter: { taskId },
+            update: {
+              $set: set,
+              ...(Object.keys(unset).length ? { $unset: unset } : {}),
+            },
+          },
+        };
+      }),
+      { session }
+    );
   }
   return { applied: changes.filter((c) => c.action !== "skip").length };
 }

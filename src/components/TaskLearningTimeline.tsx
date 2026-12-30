@@ -77,7 +77,7 @@ export function TaskLearningTimeline({
       </div>
 
       {records.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-black/15 bg-[#f5f5f7]/60 p-6 text-center text-xs text-[#86868b]">
+        <div className="rounded-2xl border border-dashed border-black/15 dark:border-white/[0.12] bg-[#f5f5f7]/60 dark:bg-white/[0.04] p-6 text-center text-xs text-[#86868b]">
           Chưa có buổi học nào được ghi nhận cho chủ đề này. Bấm &ldquo;+ Thêm buổi học&rdquo; để bắt đầu lưu lịch sử.
         </div>
       ) : (

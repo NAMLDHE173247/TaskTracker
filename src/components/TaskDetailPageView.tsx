@@ -589,7 +589,7 @@ export function TaskDetailPageView({
             {task.checklistItems.map((item) => (
               <div
                 key={item._id}
-                className="flex items-center justify-between gap-2 rounded-2xl bg-[#f5f5f7]/80 px-3 py-2.5 border border-black/[0.04]"
+                className="flex items-center justify-between gap-2 rounded-2xl bg-[#f5f5f7]/80 dark:bg-white/[0.04] px-3 py-2.5 border border-black/[0.04] dark:border-white/[0.08]"
               >
                 <button
                   type="button"

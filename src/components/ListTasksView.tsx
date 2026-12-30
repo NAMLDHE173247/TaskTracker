@@ -5,7 +5,7 @@ import { ActionTip, HelpTip } from "./HelpTip";
 import dynamic from "next/dynamic";
 import { LoadingPanel } from "./LoadingPanel";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Archive,
@@ -25,6 +25,11 @@ import {
   X,
 } from "lucide-react";
 import { copyTextToClipboard } from "@/lib/clipboard";
+import {
+  getCachedListBundle,
+  invalidateListBundle,
+  setCachedListBundle,
+} from "@/lib/list-bundle-cache";
 import type {
   CustomFieldDTO,
   GroupDTO,
@@ -177,20 +182,24 @@ export function ListTasksView({
     }
   }
 
+  const bundleAbortRef = useRef<AbortController | null>(null);
   const shellList = lists.find((l) => l._id === listId);
   const isDaily = shellList?.defaultView === "daily";
-  const loadListData = useCallback(async () => {
-    const res = await fetch(
-      `/api/lists/${listId}/bundle?includeArchived=${showArchived}`
-    );
-    if (!res.ok) return;
-    const bundle = await res.json();
-    setList(bundle.list as ListDTO);
+
+  const applyBundle = useCallback((bundle: {
+    list: ListDTO;
+    groups?: GroupDTO[];
+    statuses?: StatusDTO[];
+    tasks?: TaskDTO[];
+    customFields?: CustomFieldDTO[];
+    views?: ListViewDTO[];
+  }) => {
+    setList(bundle.list);
     setGroups(bundle.groups || []);
     setStatuses(bundle.statuses || []);
     setTasks(bundle.tasks || []);
     setCustomFields(bundle.customFields || []);
-    const loadedViews = (bundle.views || []) as ListViewDTO[];
+    const loadedViews = bundle.views || [];
     setViews(loadedViews);
     setActiveViewId((prev) => {
       if (prev && loadedViews.some((v) => v._id === prev)) return prev;
@@ -198,10 +207,48 @@ export function ListTasksView({
       const def = loadedViews.find((v) => v.isDefault) || loadedViews[0];
       return def._id;
     });
-  }, [listId, showArchived]);
+  }, []);
+
+  const loadListData = useCallback(async (force = true) => {
+    if (force) {
+      invalidateListBundle(listId);
+    } else {
+      const cached = getCachedListBundle<Parameters<typeof applyBundle>[0]>(
+        listId,
+        showArchived
+      );
+      if (cached) {
+        applyBundle(cached);
+        return;
+      }
+    }
+
+    bundleAbortRef.current?.abort();
+    const controller = new AbortController();
+    bundleAbortRef.current = controller;
+
+    try {
+      const res = await fetch(
+        `/api/lists/${listId}/bundle?includeArchived=${showArchived}`,
+        { signal: controller.signal }
+      );
+      if (!res.ok || controller.signal.aborted) return;
+      const bundle = await res.json();
+      if (controller.signal.aborted) return;
+      setCachedListBundle(listId, showArchived, bundle);
+      applyBundle(bundle);
+    } catch (err) {
+      if ((err as { name?: string })?.name !== "AbortError") {
+        // Ignore transient errors cleanly
+      }
+    }
+  }, [listId, showArchived, applyBundle]);
 
   useEffect(() => {
-    if (!isDaily) loadListData();
+    if (!isDaily) loadListData(false);
+    return () => {
+      bundleAbortRef.current?.abort();
+    };
   }, [isDaily, loadListData]);
 
   const resolvedList = list || shellList || null;
@@ -276,6 +323,8 @@ export function ListTasksView({
     });
     if (!res.ok) {
       setTasks(prevTasks);
+    } else {
+      invalidateListBundle(listId);
     }
   }
 
@@ -764,7 +813,7 @@ export function ListTasksView({
           const collapsed = collapsedGroups[secKey] ?? false;
           return (
             <div key={secKey} className="mac-card rounded-3xl overflow-hidden">
-              <div className="flex w-full items-center justify-between gap-2 bg-[#f5f5f7]/60 px-5 py-3 border-b border-black/[0.05]">
+              <div className="flex w-full items-center justify-between gap-2 bg-[#f5f5f7]/60 dark:bg-white/[0.04] px-5 py-3 border-b border-black/[0.05] dark:border-white/[0.08]">
                 <button
                   type="button"
                   onClick={() =>
@@ -780,7 +829,7 @@ export function ListTasksView({
                   <span className="truncate text-sm font-semibold text-[#1d1d1f]">
                     {section.group ? section.group.name : "Chưa phân nhóm"}
                   </span>
-                  <span className="rounded-full bg-black/[0.06] px-2 py-0.5 text-[11px] font-medium text-[#6e6e73]">
+                  <span className="rounded-full bg-black/[0.06] dark:bg-white/[0.08] px-2 py-0.5 text-[11px] font-medium text-[#6e6e73]">
                     {section.items.length}
                   </span>
                 </button>
@@ -794,7 +843,7 @@ export function ListTasksView({
                         scopeLabel: section.group!.name,
                       })
                     }
-                    className="ios-press shrink-0 inline-flex items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2.5 py-1 text-[11px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7] disabled:opacity-50"
+                    className="ios-press shrink-0 inline-flex items-center gap-1 rounded-lg border border-black/[0.08] dark:border-white/[0.12] bg-white dark:bg-white/[0.08] px-2.5 py-1 text-[11px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7] dark:hover:bg-white/[0.12] disabled:opacity-50"
                     title={`Copy tiến độ của nhóm "${section.group.name}"`}
                   >
                     {copiedScopeKey === `group:${section.group._id}` ? (
@@ -882,7 +931,7 @@ export function ListTasksView({
           statuses={statuses}
           masteryLevels={masteryLevels}
           onClose={() => setShowNewTask(false)}
-          onCreated={loadListData}
+          onCreated={() => loadListData(true)}
         />
       )}
 
@@ -893,7 +942,7 @@ export function ListTasksView({
           groups={groups}
           tasks={tasks}
           onClose={() => setAiUpdateMode(null)}
-          onApplied={loadListData}
+          onApplied={() => loadListData(true)}
         />
       )}
 
@@ -905,7 +954,7 @@ export function ListTasksView({
           onClose={() => setShowColumnsModal(false)}
           onSaved={(newViewId) => {
             if (newViewId) setActiveViewId(newViewId);
-            loadListData();
+            loadListData(true);
           }}
         />
       )}
@@ -915,7 +964,7 @@ export function ListTasksView({
           listId={list._id}
           existingFields={customFields}
           onClose={() => setShowCustomFieldsModal(false)}
-          onUpdated={loadListData}
+          onUpdated={() => loadListData(true)}
         />
       )}
 
@@ -928,7 +977,7 @@ export function ListTasksView({
           statuses={statuses}
           customFields={customFields}
           onClose={() => setShowImportModal(false)}
-          onImported={loadListData}
+          onImported={() => loadListData(true)}
         />
       )}
 

@@ -654,7 +654,7 @@ export function AiUpdateModal({
                 </div>
               </div>
 
-              <div className="rounded-xl bg-white/80 border border-black/[0.06] px-3 py-2 text-[11px] leading-relaxed text-[#48484a] space-y-0.5">
+              <div className="rounded-xl bg-white/80 dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.08] px-3 py-2 text-[11px] leading-relaxed text-[#48484a] space-y-0.5">
                 {mode === "progress" ? (
                   <>
                     <p>

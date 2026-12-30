@@ -519,7 +519,7 @@ export function SessionsView({
                   className={`w-full text-left rounded-2xl p-4 transition border cursor-pointer ${
                     active
                       ? "bg-white border-[#007aff] shadow-sm"
-                      : "bg-white/85 border-black/[0.06] hover:bg-white"
+                      : "bg-white/85 dark:bg-white/[0.04] border-black/[0.06] dark:border-white/[0.08] hover:bg-white dark:hover:bg-white/[0.08]"
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
