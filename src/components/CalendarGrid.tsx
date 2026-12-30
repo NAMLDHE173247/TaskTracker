@@ -4,6 +4,7 @@ import { layoutTimedEvents } from "@/lib/domain/calendar-layout";
 import {
   getCalendarColorVars,
   resolveEventColor,
+  type CalendarBorderStyle,
   type CalendarColorId,
   type CalendarColorMode,
 } from "@/lib/domain/calendar-colors";
@@ -201,7 +202,7 @@ export function CalendarGrid({
   showCompleted,
   colorMode = "auto",
   taskColors = {},
-  showBorder = true,
+  borderStyle = "full",
   onSetTaskColor,
   onSelectDate,
   onSwitchToDay,
@@ -221,7 +222,7 @@ export function CalendarGrid({
   showCompleted: boolean;
   colorMode?: CalendarColorMode;
   taskColors?: Record<string, CalendarColorId>;
-  showBorder?: boolean;
+  borderStyle?: CalendarBorderStyle;
   onSetTaskColor?: (taskId: string, color: CalendarColorId | null) => void;
   onSelectDate: (dateStr: string) => void;
   onSwitchToDay: (dateStr: string) => void;
@@ -231,6 +232,8 @@ export function CalendarGrid({
 }) {
   const fs = FONT_SIZE_CONFIG[fontSize];
   const hourHeight = hourHeightOverride ?? fs.hourHeight;
+  const showEventBorder = borderStyle === "full";
+  const showGridLines = borderStyle !== "minimal";
   const scrollRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [nowMinutes, setNowMinutes] = useState(getVietnamNowMinutes);
@@ -421,11 +424,19 @@ export function CalendarGrid({
     const rowCount = filteredCells.length / colCount;
 
     return (
-      <div className="mac-card rounded-2xl overflow-hidden border border-black/15 dark:border-white/15">
+      <div
+        className={`rounded-2xl overflow-hidden ${
+          showGridLines
+            ? "mac-card border border-black/15 dark:border-white/15"
+            : "bg-white dark:bg-[#131314]"
+        }`}
+      >
         <div
-          className={`grid divide-x divide-y divide-black/15 dark:divide-white/15 ${
-            showWeekends ? "grid-cols-7" : "grid-cols-5"
-          }`}
+          className={`grid ${
+            showGridLines
+              ? "divide-x divide-y divide-black/15 dark:divide-white/15"
+              : ""
+          } ${showWeekends ? "grid-cols-7" : "grid-cols-5"}`}
           style={{
             minHeight: "calc(100vh - 105px)",
             gridTemplateRows: `repeat(${rowCount}, minmax(118px, 1fr))`,
@@ -574,7 +585,13 @@ export function CalendarGrid({
   const nowTopPx = (nowMinutes / 60) * hourHeight;
 
   return (
-    <div className="mac-card rounded-2xl overflow-hidden flex flex-col border border-black/15 dark:border-white/15">
+    <div
+      className={`rounded-2xl overflow-hidden flex flex-col ${
+        showGridLines
+          ? "mac-card border border-black/15 dark:border-white/15"
+          : "bg-white dark:bg-[#131314]"
+      }`}
+    >
       {/* Unified Scroll Container so header & body columns align 100% with scrollbar */}
       <div
         ref={scrollRef}
@@ -582,12 +599,28 @@ export function CalendarGrid({
       >
         <div style={{ minWidth }}>
         {/* Sticky Column Headers */}
-        <div className="sticky top-0 z-30 flex border-b border-black/15 dark:border-white/15 bg-[#f8f9fa] dark:bg-[#18191b]">
-          <div className="sticky left-0 z-10 bg-[#f8f9fa] dark:bg-[#18191b] w-16 shrink-0 flex items-end justify-center pb-1.5 text-[10px] font-medium text-[#86868b] dark:text-[#9aa0a6] border-r border-black/15 dark:border-white/15">
+        <div
+          className={`sticky top-0 z-30 flex bg-[#f8f9fa] dark:bg-[#18191b] ${
+            showGridLines
+              ? "border-b border-black/15 dark:border-white/15"
+              : ""
+          }`}
+        >
+          <div
+            className={`sticky left-0 z-10 bg-[#f8f9fa] dark:bg-[#18191b] w-16 shrink-0 flex items-end justify-center pb-1.5 text-[10px] font-medium text-[#86868b] dark:text-[#9aa0a6] ${
+              showGridLines
+                ? "border-r border-black/15 dark:border-white/15"
+                : ""
+            }`}
+          >
             GMT+7
           </div>
           <div
-            className="flex-1 grid divide-x divide-black/15 dark:divide-white/15"
+            className={`flex-1 grid ${
+              showGridLines
+                ? "divide-x divide-black/15 dark:divide-white/15"
+                : ""
+            }`}
             style={{
               gridTemplateColumns: `repeat(${visibleDates.length}, minmax(0, 1fr))`,
             }}
@@ -659,14 +692,14 @@ export function CalendarGrid({
                             : undefined
                         }
                         className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ${
-                          showBorder ? "border" : "border-0"
+                          showEventBorder ? "border" : "border-0"
                         } ${
                           ev.isDeclined
                             ? "border-dashed border-[#ff9500]/60 text-[#ff9500] bg-[#ff9500]/10"
                             : ev.isCompleted
                               ? "border-[#34c759]/40 bg-[#34c759]/18 text-[#1d7a34] dark:text-[#a7f3d0] line-through opacity-80"
                               : ev.isPlanned
-                                ? `cal-event-tinted ${showBorder ? "border-dashed" : ""}`
+                                ? `cal-event-tinted ${showEventBorder ? "border-dashed" : ""}`
                                 : "cal-event-tinted"
                         }`}
                       >
@@ -712,7 +745,11 @@ export function CalendarGrid({
         <div className="flex">
         {/* Left Hour Labels */}
         <div
-          className="sticky left-0 z-20 bg-white dark:bg-[#131314] w-16 shrink-0 border-r border-black/15 dark:border-white/15 select-none"
+          className={`sticky left-0 z-20 bg-white dark:bg-[#131314] w-16 shrink-0 select-none ${
+            showGridLines
+              ? "border-r border-black/15 dark:border-white/15"
+              : ""
+          }`}
           style={{ height: `${hours.length * hourHeight}px` }}
         >
           {hours.map((h) => (
@@ -732,22 +769,28 @@ export function CalendarGrid({
 
         {/* Day Columns */}
         <div
-          className="flex-1 grid divide-x divide-black/15 dark:divide-white/15 relative"
+          className={`flex-1 grid relative ${
+            showGridLines
+              ? "divide-x divide-black/15 dark:divide-white/15"
+              : ""
+          }`}
           style={{
             height: `${hours.length * hourHeight}px`,
             gridTemplateColumns: `repeat(${visibleDates.length}, minmax(0, 1fr))`,
           }}
         >
           {/* Horizontal hour grid lines */}
-          <div className="pointer-events-none absolute inset-0">
-            {hours.map((h) => (
-              <div
-                key={h}
-                className="border-b border-black/10 dark:border-white/12"
-                style={{ height: `${hourHeight}px` }}
-              />
-            ))}
-          </div>
+          {showGridLines && (
+            <div className="pointer-events-none absolute inset-0">
+              {hours.map((h) => (
+                <div
+                  key={h}
+                  className="border-b border-black/10 dark:border-white/12"
+                  style={{ height: `${hourHeight}px` }}
+                />
+              ))}
+            </div>
+          )}
 
           {visibleDates.map((iso) => {
             const isToday = iso === todayDate;
@@ -809,12 +852,12 @@ export function CalendarGrid({
                       }}
                       title={`${ev.title} · ${timeLabel}`}
                       className={`group absolute z-10 rounded-md px-1.5 leading-tight overflow-hidden flex flex-col transition ${
-                        showBorder ? "border" : "border-0"
+                        showEventBorder ? "border" : "border-0"
                       } ${compact ? "justify-center text-[11px]" : "py-1 " + fs.eventText} ${
                         ev.isCompleted
                           ? "bg-[#34c759]/18 dark:bg-[#2ea043]/22 text-[#1d7a34] dark:text-[#a7f3d0] border-[#34c759]/45"
                           : ev.isPlanned
-                            ? `cal-event-tinted ${showBorder ? "border-dashed" : ""}`
+                            ? `cal-event-tinted ${showEventBorder ? "border-dashed" : ""}`
                             : "cal-event-tinted"
                       }`}
                     >

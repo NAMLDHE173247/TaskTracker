@@ -163,21 +163,40 @@ export function hashTaskColor(taskId: string): CalendarColorPreset {
   return CALENDAR_COLOR_PRESETS[hash % CALENDAR_COLOR_PRESETS.length];
 }
 
+export type CalendarBorderStyle = "full" | "none" | "minimal";
+
+export const CALENDAR_BORDER_OPTIONS: ReadonlyArray<{
+  key: CalendarBorderStyle;
+  label: string;
+}> = [
+  { key: "full", label: "Có viền" },
+  { key: "none", label: "Không viền" },
+  { key: "minimal", label: "Tối giản" },
+];
+
 export const CALENDAR_STORAGE_KEYS = {
   colorMode: "tasktracker-calendar-color-mode",
   taskColors: "tasktracker-calendar-task-colors",
   showBorder: "tasktracker-calendar-show-border",
+  borderStyle: "tasktracker-calendar-border-style",
   fontSize: "tasktracker-calendar-fontsize",
   hourHeight: "tasktracker-calendar-hourheight",
 } as const;
 
-export function readCalendarShowBorder(): boolean {
-  if (typeof window === "undefined") return true;
+export function readCalendarBorderStyle(): CalendarBorderStyle {
+  if (typeof window === "undefined") return "full";
   try {
-    return localStorage.getItem(CALENDAR_STORAGE_KEYS.showBorder) !== "false";
+    const saved = localStorage.getItem(CALENDAR_STORAGE_KEYS.borderStyle);
+    if (saved === "full" || saved === "none" || saved === "minimal") {
+      return saved;
+    }
+    if (localStorage.getItem(CALENDAR_STORAGE_KEYS.showBorder) === "false") {
+      return "none";
+    }
   } catch {
-    return true;
+    // ignore
   }
+  return "full";
 }
 
 export function getCalendarColorVars(

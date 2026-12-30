@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Check, Palette, RotateCcw, Search, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Ban, Check, Palette, RotateCcw, Search, X } from "lucide-react";
 import {
   CALENDAR_COLOR_PRESETS,
   getCalendarColorVars,
@@ -35,6 +35,7 @@ export function BulkColorModal({
 }) {
   const [query, setQuery] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const lastClickedIdxRef = useRef<number | null>(null);
 
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
@@ -55,7 +56,20 @@ export function BulkColorModal({
     filteredTasks.length > 0 &&
     filteredTasks.every((t) => selectedSet.has(t.taskId));
 
-  function toggleTask(taskId: string) {
+  function toggleTask(taskId: string, rowIdx: number, shiftKey: boolean) {
+    if (shiftKey && lastClickedIdxRef.current !== null) {
+      const start = Math.min(lastClickedIdxRef.current, rowIdx);
+      const end = Math.max(lastClickedIdxRef.current, rowIdx);
+      const rangeIds = filteredTasks.slice(start, end + 1).map((t) => t.taskId);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of rangeIds) next.add(id);
+        return Array.from(next);
+      });
+      lastClickedIdxRef.current = rowIdx;
+      return;
+    }
+    lastClickedIdxRef.current = rowIdx;
     setSelectedIds((prev) =>
       prev.includes(taskId)
         ? prev.filter((id) => id !== taskId)
@@ -79,6 +93,8 @@ export function BulkColorModal({
     onApplyBulk(selectedIds, color);
   }
 
+  const overrideCount = Object.keys(taskColors).length;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-xs p-4"
@@ -90,7 +106,7 @@ export function BulkColorModal({
         role="dialog"
         aria-modal="true"
         aria-label="Gán màu hàng loạt cho ô lịch"
-        className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#202124] shadow-[0_24px_64px_rgba(0,0,0,0.3)] dark:shadow-[0_24px_64px_rgba(0,0,0,0.7)]"
+        className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#202124] shadow-[0_24px_64px_rgba(0,0,0,0.3)] dark:shadow-[0_24px_64px_rgba(0,0,0,0.7)]"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-black/[0.07] dark:border-white/[0.09] px-5 py-3.5">
@@ -132,14 +148,14 @@ export function BulkColorModal({
           >
             {allFilteredSelected ? "Bỏ chọn" : "Chọn tất cả"}
           </button>
-          {Object.keys(taskColors).length > 0 && (
+          {overrideCount > 0 && (
             <button
               type="button"
               onClick={onResetAll}
               className="inline-flex items-center gap-1 rounded-lg border border-black/[0.1] dark:border-white/[0.14] px-2.5 py-1.5 text-xs font-medium text-[#6e6e73] dark:text-[#9aa0a6] hover:bg-black/[0.04] dark:hover:bg-white/[0.07]"
             >
               <RotateCcw className="h-3 w-3" />
-              Đặt lại
+              Đặt lại ({overrideCount})
             </button>
           )}
         </div>
@@ -149,7 +165,7 @@ export function BulkColorModal({
           <span className="text-xs font-medium text-[#6e6e73] dark:text-[#9aa0a6] tabular-nums">
             {selectedIds.length > 0
               ? `Áp dụng cho ${selectedIds.length} việc đã chọn:`
-              : "Chọn nhiều việc bên dưới rồi bấm ô màu:"}
+              : "Chọn nhiều việc (giữ Shift để chọn dải) rồi bấm màu:"}
           </span>
           <div className="flex flex-wrap items-center gap-1.5">
             {CALENDAR_COLOR_PRESETS.map((preset) => (
@@ -160,7 +176,7 @@ export function BulkColorModal({
                 onClick={() => applyToSelected(preset.id)}
                 title={`Đổi ${selectedIds.length} việc sang ${preset.label}`}
                 aria-label={preset.label}
-                className="cal-event-tinted flex h-7 w-7 items-center justify-center rounded-lg border transition hover:scale-105 disabled:opacity-35 disabled:hover:scale-100"
+                className="cal-event-tinted flex h-7 w-7 items-center justify-center rounded-lg border transition hover:opacity-90 disabled:opacity-35"
                 style={getCalendarColorVars(preset) as React.CSSProperties}
               >
                 <span
@@ -172,7 +188,19 @@ export function BulkColorModal({
             <button
               type="button"
               disabled={selectedIds.length === 0}
+              onClick={() => applyToSelected("none")}
+              title={`Đặt ${selectedIds.length} việc thành Không màu`}
+              aria-label="Không màu"
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-black/[0.14] dark:border-white/[0.18] bg-transparent px-2 text-[11px] font-medium text-[#48484a] dark:text-[#d1d5db] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-35"
+            >
+              <Ban className="h-3 w-3" />
+              Không màu
+            </button>
+            <button
+              type="button"
+              disabled={selectedIds.length === 0}
               onClick={() => applyToSelected(null)}
+              title="Trả các việc đã chọn về màu mặc định"
               className="rounded-lg border border-black/[0.1] dark:border-white/[0.14] px-2 py-1 text-[11px] font-medium text-[#6e6e73] dark:text-[#9aa0a6] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-35"
             >
               Tự động
@@ -182,14 +210,15 @@ export function BulkColorModal({
 
         {/* Tasks List */}
         <div className="flex-1 overflow-y-auto px-3 py-2 space-y-1">
-          {filteredTasks.map((task) => {
+          {filteredTasks.map((task, idx) => {
             const checked = selectedSet.has(task.taskId);
             const currentPreset = resolveEventColor(
               task.taskId,
               colorMode,
               taskColors
             );
-            const hasOverride = Boolean(taskColors[task.taskId]);
+            const isNone = currentPreset.id === "none";
+            const explicitColor = taskColors[task.taskId];
 
             return (
               <div
@@ -202,7 +231,7 @@ export function BulkColorModal({
               >
                 <button
                   type="button"
-                  onClick={() => toggleTask(task.taskId)}
+                  onClick={(e) => toggleTask(task.taskId, idx, e.shiftKey)}
                   className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                 >
                   <span
@@ -218,10 +247,14 @@ export function BulkColorModal({
                     className="cal-event-tinted inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium min-w-0"
                     style={getCalendarColorVars(currentPreset) as React.CSSProperties}
                   >
-                    <span
-                      className="h-2 w-2 shrink-0 rounded-full"
-                      style={{ backgroundColor: currentPreset.swatch }}
-                    />
+                    {isNone ? (
+                      <Ban className="h-2.5 w-2.5 shrink-0 opacity-60" />
+                    ) : (
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: currentPreset.swatch }}
+                      />
+                    )}
                     <span className="truncate">{task.title}</span>
                   </span>
                   {task.timeLabel && (
@@ -231,32 +264,47 @@ export function BulkColorModal({
                   )}
                 </button>
 
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="flex shrink-0 items-center gap-1.5">
                   {CALENDAR_COLOR_PRESETS.map((preset) => {
-                    const active = taskColors[task.taskId] === preset.id;
+                    const active = explicitColor === preset.id;
                     return (
                       <button
                         key={preset.id}
                         type="button"
                         title={`${task.title} → ${preset.label}`}
                         aria-label={`${task.title} → ${preset.label}`}
+                        aria-pressed={active}
                         onClick={() =>
                           onSetSingle(task.taskId, active ? null : preset.id)
                         }
-                        className={`h-4 w-4 rounded-full transition hover:scale-125 ${
+                        className={`h-4 w-4 rounded-full transition hover:opacity-100 ${
                           active
                             ? "ring-2 ring-offset-1 ring-[#007aff] dark:ring-offset-[#202124]"
-                            : "opacity-55 hover:opacity-100"
+                            : "opacity-60"
                         }`}
                         style={{ backgroundColor: preset.swatch }}
                       />
                     );
                   })}
-                  {hasOverride && (
-                    <span className="ml-0.5 text-[10px] text-[#86868b]" title="Đang dùng màu riêng">
-                      •
-                    </span>
-                  )}
+                  <button
+                    type="button"
+                    title={`${task.title} → Không màu`}
+                    aria-label={`${task.title} → Không màu`}
+                    aria-pressed={explicitColor === "none"}
+                    onClick={() =>
+                      onSetSingle(
+                        task.taskId,
+                        explicitColor === "none" ? null : "none"
+                      )
+                    }
+                    className={`flex h-4 w-4 items-center justify-center rounded-full border border-black/[0.2] dark:border-white/[0.25] text-[#6e6e73] dark:text-[#9aa0a6] transition hover:opacity-100 ${
+                      explicitColor === "none"
+                        ? "ring-2 ring-offset-1 ring-[#007aff] dark:ring-offset-[#202124] opacity-100"
+                        : "opacity-55"
+                    }`}
+                  >
+                    <Ban className="h-2.5 w-2.5" />
+                  </button>
                 </div>
               </div>
             );
@@ -269,7 +317,12 @@ export function BulkColorModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2 border-t border-black/[0.07] dark:border-white/[0.09] px-5 py-3">
+        <div className="flex items-center justify-between gap-2 border-t border-black/[0.07] dark:border-white/[0.09] px-5 py-3">
+          <span className="text-[11px] text-[#86868b]">
+            {overrideCount > 0
+              ? `${overrideCount} việc đang đặt màu riêng`
+              : "Tất cả đang theo màu mặc định"}
+          </span>
           <button
             type="button"
             onClick={onClose}

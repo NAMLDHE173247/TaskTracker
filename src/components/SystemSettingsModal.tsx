@@ -15,10 +15,12 @@ import {
   X,
 } from "lucide-react";
 import {
+  CALENDAR_BORDER_OPTIONS,
   CALENDAR_STORAGE_KEYS,
+  readCalendarBorderStyle,
   readCalendarColorMode,
-  readCalendarShowBorder,
   readCalendarTaskColors,
+  type CalendarBorderStyle,
   type CalendarColorMode,
 } from "@/lib/domain/calendar-colors";
 import { CalendarColorSwatches } from "./CalendarColorSwatches";
@@ -61,7 +63,7 @@ export function SystemSettingsModal({
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const [colorMode, setColorMode] = useState<CalendarColorMode>("auto");
-  const [showBorder, setShowBorder] = useState(true);
+  const [borderStyle, setBorderStyle] = useState<CalendarBorderStyle>("full");
   const [customColorCount, setCustomColorCount] = useState(0);
   const [fontSize, setFontSize] = useState<FontSizeOption>("md");
   const [hourHeight, setHourHeight] = useState<number>(80);
@@ -69,7 +71,7 @@ export function SystemSettingsModal({
 
   useEffect(() => {
     setColorMode(readCalendarColorMode());
-    setShowBorder(readCalendarShowBorder());
+    setBorderStyle(readCalendarBorderStyle());
     setCustomColorCount(Object.keys(readCalendarTaskColors()).length);
     try {
       const savedSize = localStorage.getItem(CALENDAR_STORAGE_KEYS.fontSize);
@@ -164,10 +166,10 @@ export function SystemSettingsModal({
     flashNotice("Đã đặt lại màu riêng cho tất cả việc trên lịch.");
   }
 
-  function handleShowBorder(next: boolean) {
-    setShowBorder(next);
+  function handleBorderStyle(next: CalendarBorderStyle) {
+    setBorderStyle(next);
     try {
-      localStorage.setItem(CALENDAR_STORAGE_KEYS.showBorder, String(next));
+      localStorage.setItem(CALENDAR_STORAGE_KEYS.borderStyle, next);
     } catch {
       // ignore
     }
@@ -179,6 +181,7 @@ export function SystemSettingsModal({
       localStorage.removeItem(CALENDAR_STORAGE_KEYS.colorMode);
       localStorage.removeItem(CALENDAR_STORAGE_KEYS.taskColors);
       localStorage.removeItem(CALENDAR_STORAGE_KEYS.showBorder);
+      localStorage.removeItem(CALENDAR_STORAGE_KEYS.borderStyle);
       localStorage.removeItem(CALENDAR_STORAGE_KEYS.fontSize);
       localStorage.removeItem(CALENDAR_STORAGE_KEYS.hourHeight);
     } catch {
@@ -186,7 +189,7 @@ export function SystemSettingsModal({
     }
     setPreference("dark");
     setColorMode("auto");
-    setShowBorder(true);
+    setBorderStyle("full");
     setCustomColorCount(0);
     setFontSize("md");
     setHourHeight(80);
@@ -388,32 +391,31 @@ export function SystemSettingsModal({
                       swatchHeightClass="h-8"
                       onSelect={(id) => handleColorMode(id)}
                     />
-                    <div className="flex items-center justify-between pt-2">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
                       <div>
                         <div className="text-sm font-medium text-[#1d1d1f] dark:text-[#e3e3e3]">
-                          Hiển thị viền ô lịch
+                          Kiểu viền ô lịch
                         </div>
                         <p className="text-xs text-[#6e6e73] dark:text-[#9aa0a6]">
-                          Tắt để các ô lịch và thẻ việc phẳng, gọn tối giản.
+                          Chọn đầy đủ viền, bỏ viền ô lịch, hoặc tối giản không đường kẻ.
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={showBorder}
-                        onClick={() => handleShowBorder(!showBorder)}
-                        className={`relative inline-flex h-[22px] w-10 shrink-0 items-center rounded-full transition-colors ${
-                          showBorder
-                            ? "bg-[#007aff]"
-                            : "bg-black/[0.18] dark:bg-white/[0.22]"
-                        }`}
-                      >
-                        <span
-                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                            showBorder ? "translate-x-[21px]" : "translate-x-[3px]"
-                          }`}
-                        />
-                      </button>
+                      <div className="inline-flex rounded-xl bg-black/[0.05] dark:bg-white/[0.07] p-0.5">
+                        {CALENDAR_BORDER_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => handleBorderStyle(opt.key)}
+                            className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                              borderStyle === opt.key
+                                ? "bg-white dark:bg-[#3a3b40] text-[#1d1d1f] dark:text-white shadow-xs"
+                                : "text-[#6e6e73] dark:text-[#9aa0a6] hover:text-[#1d1d1f] dark:hover:text-white"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 </div>

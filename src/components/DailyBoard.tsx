@@ -29,13 +29,15 @@ import {
   Sun,
 } from "lucide-react";
 import {
+  CALENDAR_BORDER_OPTIONS,
   CALENDAR_STORAGE_KEYS,
   getCalendarColorVars,
+  readCalendarBorderStyle,
   readCalendarColorMode,
-  readCalendarShowBorder,
   readCalendarTaskColors,
   resolveEventColor,
   writeCalendarTaskColors,
+  type CalendarBorderStyle,
   type CalendarColorId,
   type CalendarColorMode,
 } from "@/lib/domain/calendar-colors";
@@ -193,7 +195,7 @@ export function DailyBoard({
   const [listColorTaskId, setListColorTaskId] = useState<string | null>(null);
   const [colorMode, setColorMode] = useState<CalendarColorMode>("auto");
   const [taskColors, setTaskColors] = useState<Record<string, CalendarColorId>>({});
-  const [showBorder, setShowBorder] = useState(true);
+  const [borderStyle, setBorderStyle] = useState<CalendarBorderStyle>("full");
   const [calendarFontSize, setCalendarFontSize] =
     useState<CalendarFontSize>("md");
   const [hourHeight, setHourHeight] = useState<number>(80);
@@ -205,7 +207,7 @@ export function DailyBoard({
   const loadCalendarPrefs = useCallback(() => {
     setColorMode(readCalendarColorMode());
     setTaskColors(readCalendarTaskColors());
-    setShowBorder(readCalendarShowBorder());
+    setBorderStyle(readCalendarBorderStyle());
     try {
       const savedSize = localStorage.getItem(CALENDAR_STORAGE_KEYS.fontSize);
       setCalendarFontSize(
@@ -231,10 +233,10 @@ export function DailyBoard({
     return () => window.removeEventListener(PREFS_CHANGE_EVENT, loadCalendarPrefs);
   }, [loadCalendarPrefs]);
 
-  function updateShowBorder(next: boolean) {
-    setShowBorder(next);
+  function updateBorderStyle(next: CalendarBorderStyle) {
+    setBorderStyle(next);
     try {
-      localStorage.setItem(CALENDAR_STORAGE_KEYS.showBorder, String(next));
+      localStorage.setItem(CALENDAR_STORAGE_KEYS.borderStyle, next);
     } catch {
       // ignore
     }
@@ -1126,27 +1128,29 @@ export function DailyBoard({
                     onSelect={(id) => updateColorMode(id)}
                   />
 
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="text-xs font-medium text-[#1d1d1f] dark:text-[#e3e3e3]">
-                      Hiển thị viền
-                    </span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={showBorder}
-                      onClick={() => updateShowBorder(!showBorder)}
-                      className={`relative inline-flex h-[20px] w-9 shrink-0 items-center rounded-full transition-colors ${
-                        showBorder
-                          ? "bg-[#007aff]"
-                          : "bg-black/[0.18] dark:bg-white/[0.22]"
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                          showBorder ? "translate-x-[18px]" : "translate-x-[2px]"
-                        }`}
-                      />
-                    </button>
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex items-center justify-between text-xs font-medium text-[#1d1d1f] dark:text-[#e3e3e3]">
+                      <span>Kiểu viền</span>
+                      <span className="text-[11px] text-[#86868b] dark:text-[#9aa0a6]">
+                        {CALENDAR_BORDER_OPTIONS.find((o) => o.key === borderStyle)?.label}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 rounded-xl bg-black/[0.05] dark:bg-white/[0.06] p-1">
+                      {CALENDAR_BORDER_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => updateBorderStyle(opt.key)}
+                          className={`rounded-lg py-1 text-[11px] font-medium transition ${
+                            borderStyle === opt.key
+                              ? "bg-white dark:bg-[#004a77] text-[#007aff] dark:text-[#c2e7ff] shadow-xs font-semibold"
+                              : "text-[#6e6e73] dark:text-[#9aa0a6] hover:text-[#1d1d1f] dark:hover:text-white"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   <button
@@ -1164,9 +1168,9 @@ export function DailyBoard({
                     <button
                       type="button"
                       onClick={resetAllTaskColors}
-                      className="w-full rounded-xl border border-black/[0.08] dark:border-white/[0.12] px-2.5 py-1 text-[11px] font-medium text-[#6e6e73] dark:text-[#9aa0a6] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                      className="w-full rounded-xl border border-[#007aff]/30 bg-[#007aff]/[0.06] dark:bg-[#8ab4f8]/10 px-2.5 py-1.5 text-[11px] font-medium text-[#007aff] dark:text-[#bfdbfe] hover:bg-[#007aff]/12 dark:hover:bg-[#8ab4f8]/20 transition"
                     >
-                      Đặt lại màu riêng ({Object.keys(taskColors).length})
+                      Áp dụng chung cho tất cả (bỏ {Object.keys(taskColors).length} màu riêng)
                     </button>
                   )}
                 </div>
@@ -1346,7 +1350,7 @@ export function DailyBoard({
           showCompleted={showCompleted}
           colorMode={colorMode}
           taskColors={taskColors}
-          showBorder={showBorder}
+          borderStyle={borderStyle}
           onSetTaskColor={updateTaskColor}
           onSelectDate={(d) => setSelectedDate(d)}
           onSwitchToDay={(d) => {
@@ -1376,7 +1380,7 @@ export function DailyBoard({
                   : undefined
               }
               className={`relative rounded-2xl px-4 py-2.5 transition-colors ${
-                showBorder ? "border" : "border-0"
+                borderStyle === "full" ? "border" : "border-0"
               } ${
                 colorPickerOpen ? "z-30" : "z-0"
               } ${
