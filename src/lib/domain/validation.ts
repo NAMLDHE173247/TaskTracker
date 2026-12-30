@@ -285,14 +285,14 @@ export const viewColumnSchema = z.object({
 export const createListViewSchema = z.object({
   listId: objectIdSchema,
   name: z.string().trim().min(1, "View name is required").max(80),
-  type: z.enum(["table", "list", "daily"]).default("table"),
+  type: z.enum(["table", "list", "daily", "timeline"]).default("table"),
   columns: z.array(viewColumnSchema).min(1),
   isDefault: z.boolean().optional(),
 });
 
 export const updateListViewSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
-  type: z.enum(["table", "list", "daily"]).optional(),
+  type: z.enum(["table", "list", "daily", "timeline"]).optional(),
   columns: z.array(viewColumnSchema).min(1).optional(),
   isDefault: z.boolean().optional(),
 });

@@ -48,6 +48,7 @@ const ViewColumnsModal = dynamic(() => import("./ViewColumnsModal").then((m) => 
 const CustomFieldModal = dynamic(() => import("./CustomFieldModal").then((m) => m.CustomFieldModal), { loading: LoadingPanel });
 const ImportWizardModal = dynamic(() => import("./ImportWizardModal").then((m) => m.ImportWizardModal), { loading: LoadingPanel });
 const AiUpdateModal = dynamic(() => import("./AiUpdateModal").then((m) => m.AiUpdateModal), { loading: LoadingPanel });
+const MediaTimelineView = dynamic(() => import("./MediaTimelineView").then((m) => m.MediaTimelineView), { loading: LoadingPanel });
 
 const BUILTIN_HEADERS: Record<string, string> = {
   title: "Nội dung học",
@@ -86,6 +87,8 @@ export function ListTasksView({
   const [views, setViews] = useState<ListViewDTO[]>([]);
   const [activeViewId, setActiveViewId] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<string>("");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [cfFilters, setCfFilters] = useState<Record<string, string>>({});
   const [showArchived, setShowArchived] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<
     Record<string, boolean>
@@ -295,9 +298,41 @@ export function ListTasksView({
   const masteryMap = new Map(masteryLevels.map((m) => [m.level, m]));
   const cfMap = new Map(customFields.map((cf) => [cf.key, cf]));
 
-  const filteredTasks = statusFilter
-    ? tasks.filter((t) => t.statusId === statusFilter)
-    : tasks;
+  const isTimelineView = activeView?.type === "timeline";
+  const hasMediaCatalogFields = cfMap.has("age_rating");
+  const filterableCfKeys = ["age_rating", "genre", "region_group", "access_level"].filter(
+    (k) => cfMap.get(k)?.type === "select"
+  );
+  const activeCfFilterCount = Object.values(cfFilters).filter(Boolean).length;
+  const hasAnyFilter = Boolean(statusFilter || searchQuery.trim() || activeCfFilterCount > 0);
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredTasks = tasks.filter((t) => {
+    if (statusFilter && t.statusId !== statusFilter) return false;
+    for (const [k, v] of Object.entries(cfFilters)) {
+      if (v && String(t.customValues?.[k] ?? "") !== v) return false;
+    }
+    if (normalizedQuery) {
+      const hay = [
+        t.title,
+        typeof t.customValues?.style === "string" ? t.customValues.style : "",
+        typeof t.customValues?.country === "string" ? t.customValues.country : "",
+        typeof t.customValues?.original_format === "string" ? t.customValues.original_format : "",
+        typeof t.customValues?.decision_reason === "string" ? t.customValues.decision_reason : "",
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (!hay.includes(normalizedQuery)) return false;
+    }
+    return true;
+  });
+
+  const statusCounts = new Map<string, number>();
+  for (const t of tasks) {
+    if (t.statusId) {
+      statusCounts.set(t.statusId, (statusCounts.get(t.statusId) ?? 0) + 1);
+    }
+  }
 
   const byGroup = new Map<string, TaskDTO[]>();
   for (const task of filteredTasks) {
@@ -587,68 +622,72 @@ export function ListTasksView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <ActionTip
-              label="Copy full tiến độ"
-              description="Copy toàn bộ nội dung học, checklist, custom fields và lịch sử các buổi học của bảng này dưới dạng Markdown."
-            >
-              <button
-                onClick={() => copyProgressScope("full", {})}
-                disabled={loadingScopeKey === "full"}
-                className="ios-press flex items-center gap-1.5 rounded-xl bg-white border border-black/[0.08] px-3 py-2 text-xs font-medium text-[#1d1d1f] shadow-xs hover:bg-[#f5f5f7] disabled:opacity-50"
+          {!isTimelineView && (
+            <>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <ActionTip
+                  label="Copy full tiến độ"
+                  description="Copy toàn bộ nội dung học, checklist, custom fields và lịch sử các buổi học của bảng này dưới dạng Markdown."
+                >
+                  <button
+                    onClick={() => copyProgressScope("full", {})}
+                    disabled={loadingScopeKey === "full"}
+                    className="ios-press flex items-center gap-1.5 rounded-xl bg-white border border-black/[0.08] px-3 py-2 text-xs font-medium text-[#1d1d1f] shadow-xs hover:bg-[#f5f5f7] disabled:opacity-50"
+                  >
+                    {copiedScopeKey === "full" ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-[#34c759]" />
+                        Đã copy full tiến độ
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5 text-[#5856d6]" />
+                        {loadingScopeKey === "full" ? "Đang tổng hợp..." : "Copy full tiến độ"}
+                      </>
+                    )}
+                  </button>
+                </ActionTip>
+                <ActionTip
+                  label="Xem trước tiến độ"
+                  description="Mở hộp thoại xem trước toàn bộ nội dung bảng tiến độ trước khi copy."
+                >
+                  <button
+                    onClick={() =>
+                      openProgressPreview("full", `${list.name} (Full tiến độ)`, {})
+                    }
+                    disabled={loadingScopeKey === "full"}
+                    className="ios-press rounded-xl bg-white border border-black/[0.08] px-2.5 py-2 text-xs font-medium text-[#6e6e73] shadow-xs hover:bg-[#f5f5f7]"
+                  >
+                    Xem
+                  </button>
+                </ActionTip>
+              </div>
+              <ActionTip
+                label="Cập nhật thành phần (AI)"
+                description="Lấy Prompt AI để thêm, sửa, đổi tên, di chuyển Giai đoạn & Nội dung học, tạo tối thiểu 5 checklist khung (Lý thuyết, Phỏng vấn, Bài tập)."
               >
-                {copiedScopeKey === "full" ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-[#34c759]" />
-                    Đã copy full tiến độ
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5 text-[#5856d6]" />
-                    {loadingScopeKey === "full" ? "Đang tổng hợp..." : "Copy full tiến độ"}
-                  </>
-                )}
-              </button>
-            </ActionTip>
-            <ActionTip
-              label="Xem trước tiến độ"
-              description="Mở hộp thoại xem trước toàn bộ nội dung bảng tiến độ trước khi copy."
-            >
-              <button
-                onClick={() =>
-                  openProgressPreview("full", `${list.name} (Full tiến độ)`, {})
-                }
-                disabled={loadingScopeKey === "full"}
-                className="ios-press rounded-xl bg-white border border-black/[0.08] px-2.5 py-2 text-xs font-medium text-[#6e6e73] shadow-xs hover:bg-[#f5f5f7]"
+                <button
+                  onClick={() => setAiUpdateMode("structure")}
+                  className="ios-press flex items-center gap-1.5 rounded-xl bg-[#007aff]/12 px-3 py-2 text-xs font-semibold text-[#007aff] hover:bg-[#007aff]/20"
+                >
+                  <Blocks className="h-3.5 w-3.5" />
+                  Cập nhật thành phần
+                </button>
+              </ActionTip>
+              <ActionTip
+                label="Học tiếp & Cập nhật tiến độ (AI)"
+                description="Copy Prompt Học tiếp (dán 1 lần vào chat mới) hoặc Kết thúc buổi dự phòng, rồi dán JSON AI trả về để cập nhật Thành thạo, Trạng thái, Checklist & Ngày ôn."
               >
-                Xem
-              </button>
-            </ActionTip>
-          </div>
-          <ActionTip
-            label="Cập nhật thành phần (AI)"
-            description="Lấy Prompt AI để thêm, sửa, đổi tên, di chuyển Giai đoạn & Nội dung học, tạo tối thiểu 5 checklist khung (Lý thuyết, Phỏng vấn, Bài tập)."
-          >
-            <button
-              onClick={() => setAiUpdateMode("structure")}
-              className="ios-press flex items-center gap-1.5 rounded-xl bg-[#007aff]/12 px-3 py-2 text-xs font-semibold text-[#007aff] hover:bg-[#007aff]/20"
-            >
-              <Blocks className="h-3.5 w-3.5" />
-              Cập nhật thành phần
-            </button>
-          </ActionTip>
-          <ActionTip
-            label="Học tiếp & Cập nhật tiến độ (AI)"
-            description="Copy Prompt Học tiếp (dán 1 lần vào chat mới) hoặc Kết thúc buổi dự phòng, rồi dán JSON AI trả về để cập nhật Thành thạo, Trạng thái, Checklist & Ngày ôn."
-          >
-            <button
-              onClick={() => setAiUpdateMode("progress")}
-              className="ios-press flex items-center gap-1.5 rounded-xl bg-[#5856d6]/12 px-3 py-2 text-xs font-semibold text-[#5856d6] hover:bg-[#5856d6]/20"
-            >
-              <Bot className="h-3.5 w-3.5" />
-              Cập nhật tiến độ
-            </button>
-          </ActionTip>
+                <button
+                  onClick={() => setAiUpdateMode("progress")}
+                  className="ios-press flex items-center gap-1.5 rounded-xl bg-[#5856d6]/12 px-3 py-2 text-xs font-semibold text-[#5856d6] hover:bg-[#5856d6]/20"
+                >
+                  <Bot className="h-3.5 w-3.5" />
+                  Cập nhật tiến độ
+                </button>
+              </ActionTip>
+            </>
+          )}
           <ActionTip
             label="Import từ bảng tính"
             description="Dán hoặc tải dữ liệu từ Google Sheets / Excel / CSV để nhập hàng loạt bài học vào bảng."
@@ -806,7 +845,110 @@ export function ListTasksView({
         </form>
       )}
 
-      {/* Grouped Sections Table */}
+      {/* Stats strip & Quick Filters for Media Catalog / Timeline */}
+      {(hasMediaCatalogFields || isTimelineView) && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setStatusFilter("")}
+              className={`rounded-2xl border px-3.5 py-2 text-left transition ${
+                statusFilter === ""
+                  ? "border-[#007aff] bg-[#007aff]/10 text-[#007aff] dark:text-[#60a5fa]"
+                  : "border-black/[0.06] dark:border-white/[0.08] bg-[#f5f5f7]/60 dark:bg-white/[0.04] text-[#1d1d1f] dark:text-[#e3e3e3] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
+              }`}
+            >
+              <div className="text-[11px] opacity-75">Tổng tác phẩm</div>
+              <div className="text-lg font-bold tabular-nums leading-tight">{tasks.length}</div>
+            </button>
+            {statuses.map((s) => {
+              const count = statusCounts.get(s._id) ?? 0;
+              const active = statusFilter === s._id;
+              return (
+                <button
+                  key={s._id}
+                  type="button"
+                  onClick={() => setStatusFilter((prev) => (prev === s._id ? "" : s._id))}
+                  className={`rounded-2xl border px-3.5 py-2 text-left transition ${
+                    active
+                      ? "shadow-xs"
+                      : "border-black/[0.06] dark:border-white/[0.08] bg-[#f5f5f7]/60 dark:bg-white/[0.04] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
+                  }`}
+                  style={
+                    active
+                      ? { borderColor: s.color, backgroundColor: `${s.color}1A`, color: s.color }
+                      : undefined
+                  }
+                >
+                  <div className="text-[11px] text-[#6e6e73] dark:text-[#9aa0a6]" style={active ? { color: s.color } : undefined}>
+                    {s.name}
+                  </div>
+                  <div className="text-lg font-bold tabular-nums leading-tight" style={{ color: s.color }}>
+                    {count}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Tìm tác phẩm, phong cách, quốc gia..."
+              className="w-full sm:w-64 rounded-xl border border-black/[0.08] dark:border-white/[0.12] bg-white dark:bg-white/[0.08] px-3 py-1.5 text-xs text-[#1d1d1f] dark:text-[#e3e3e3] placeholder:text-[#86868b] focus:outline-none focus:border-[#007aff]"
+            />
+            {filterableCfKeys.map((key) => {
+              const cf = cfMap.get(key)!;
+              return (
+                <select
+                  key={key}
+                  aria-label={`Lọc theo ${cf.name}`}
+                  value={cfFilters[key] ?? ""}
+                  onChange={(e) =>
+                    setCfFilters((prev) => ({ ...prev, [key]: e.target.value }))
+                  }
+                  className="rounded-xl border border-black/[0.08] dark:border-white/[0.12] bg-white dark:bg-white/[0.08] px-2.5 py-1.5 text-xs text-[#1d1d1f] dark:text-[#e3e3e3]"
+                >
+                  <option value="">{cf.name}: Tất cả</option>
+                  {cf.options.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              );
+            })}
+            {hasAnyFilter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter("");
+                  setSearchQuery("");
+                  setCfFilters({});
+                }}
+                className="inline-flex items-center gap-1 rounded-xl border border-black/[0.08] dark:border-white/[0.12] bg-black/[0.04] dark:bg-white/[0.08] px-2.5 py-1.5 text-xs font-medium text-[#6e6e73] dark:text-[#b0b5bc] hover:bg-black/[0.08] dark:hover:bg-white/[0.12]"
+              >
+                <X className="h-3 w-3" />
+                Xóa lọc ({filteredTasks.length}/{tasks.length})
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Timeline View or Grouped Sections Table */}
+      {isTimelineView ? (
+        <MediaTimelineView
+          tasks={filteredTasks}
+          allTasks={tasks}
+          groups={groups}
+          statuses={statuses}
+          customFields={customFields}
+          onStatusChange={handleQuickStatusChange}
+        />
+      ) : (
       <div className="space-y-4">
         {groupedSections.map((section) => {
           const secKey = section.group?._id || "__ungrouped";
@@ -922,6 +1064,7 @@ export function ListTasksView({
           </div>
         )}
       </div>
+      )}
 
       {showNewTask && (
         <NewTaskModal

@@ -149,7 +149,7 @@ export async function listListViews(listId: string) {
 export async function createListView(input: {
   listId: string;
   name: string;
-  type: "table" | "list" | "daily";
+  type: "table" | "list" | "daily" | "timeline";
   columns: Array<{
     fieldKey: string;
     visible: boolean;
@@ -201,7 +201,7 @@ export async function updateListView(
   id: string,
   input: {
     name?: string;
-    type?: "table" | "list" | "daily";
+    type?: "table" | "list" | "daily" | "timeline";
     columns?: Array<{
       fieldKey: string;
       visible: boolean;

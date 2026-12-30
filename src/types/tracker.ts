@@ -233,7 +233,7 @@ export interface ListViewDTO {
   _id: string;
   listId: string;
   name: string;
-  type: "table" | "list" | "daily";
+  type: "table" | "list" | "daily" | "timeline";
   columns: ViewColumnDTO[];
   isDefault: boolean;
 }

@@ -10,7 +10,7 @@ export interface IViewColumn {
 export interface IListView extends Document {
   listId: Types.ObjectId;
   name: string;
-  type: "table" | "list" | "daily";
+  type: "table" | "list" | "daily" | "timeline";
   columns: IViewColumn[];
   filters: Array<{ fieldKey: string; operator: string; value: unknown }>;
   sorting: Array<{ fieldKey: string; direction: "asc" | "desc" }>;
@@ -36,7 +36,7 @@ const ListViewSchema = new Schema<IListView>(
     name: { type: String, required: true, trim: true },
     type: {
       type: String,
-      enum: ["table", "list", "daily"],
+      enum: ["table", "list", "daily", "timeline"],
       default: "table",
     },
     columns: { type: [ViewColumnSchema], default: [] },

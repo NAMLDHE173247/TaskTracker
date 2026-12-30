@@ -9,7 +9,8 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "db:seed": "node scripts/run-ts.cjs src/scripts/seed.ts"
+    "db:seed": "node scripts/run-ts.cjs src/scripts/seed.ts",
+    "db:seed:media": "node scripts/run-ts.cjs src/scripts/seed-media-catalog.ts"
   },
   "dependencies": {
     "lucide-react": "^1.94.0",
