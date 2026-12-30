@@ -21,11 +21,23 @@ import {
   Clock,
   Edit3,
   Moon,
+  Palette,
   Plus,
   Settings,
   Sparkles,
   Sun,
 } from "lucide-react";
+import {
+  CALENDAR_STORAGE_KEYS,
+  getCalendarColorVars,
+  readCalendarColorMode,
+  readCalendarTaskColors,
+  resolveEventColor,
+  writeCalendarTaskColors,
+  type CalendarColorId,
+  type CalendarColorMode,
+} from "@/lib/domain/calendar-colors";
+import { CalendarColorSwatches } from "./CalendarColorSwatches";
 import type {
   DailyOccurrenceDTO,
   ListDTO,
@@ -47,6 +59,10 @@ const WeeklyProgress = dynamic(() => import("./WeeklyProgress").then((m) => m.We
 const DailyTaskModal = dynamic(() => import("./DailyTaskModal").then((m) => m.DailyTaskModal), { loading: LoadingPanel });
 const DailyTaskDrawer = dynamic(() => import("./DailyTaskDrawer").then((m) => m.DailyTaskDrawer), { loading: LoadingPanel });
 const LearningRecordForm = dynamic(() => import("./LearningRecordForm").then((m) => m.LearningRecordForm), { loading: LoadingPanel });
+const DailyDraftPanel = dynamic(() => import("./DailyDraftPanel").then((m) => m.DailyDraftPanel), { loading: LoadingPanel });
+const BulkColorModal = dynamic(() => import("./BulkColorModal").then((m) => m.BulkColorModal), { loading: LoadingPanel });
+import { PREFS_CHANGE_EVENT } from "./SystemSettingsModal";
+import type { BulkColorTaskItem } from "./BulkColorModal";
 
 function shiftIsoDate(dateStr: string, delta: number): string {
   const [y, m, d] = dateStr.split("-").map(Number);
@@ -162,6 +178,7 @@ export function DailyBoard({
   const [selectedDate, setSelectedDate] = useState(todayDefault);
   const [granularity, setGranularity] = useState<CalendarGranularity>("4days");
   const [displayMode, setDisplayMode] = useState<"calendar" | "list">("calendar");
+  const [showDraft, setShowDraft] = useState(false);
   const [showWeekends, setShowWeekends] = useState(true);
   const [showDeclined, setShowDeclined] = useState(true);
   const [showCompleted, setShowCompleted] = useState(true);
@@ -169,6 +186,11 @@ export function DailyBoard({
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [showBulkColor, setShowBulkColor] = useState(false);
+  const [expandedOccIds, setExpandedOccIds] = useState<Record<string, boolean>>({});
+  const [listColorTaskId, setListColorTaskId] = useState<string | null>(null);
+  const [colorMode, setColorMode] = useState<CalendarColorMode>("auto");
+  const [taskColors, setTaskColors] = useState<Record<string, CalendarColorId>>({});
   const [calendarFontSize, setCalendarFontSize] =
     useState<CalendarFontSize>("md");
   const [hourHeight, setHourHeight] = useState<number>(80);
@@ -177,32 +199,74 @@ export function DailyBoard({
   const settingsRef = useRef<HTMLDivElement>(null);
   const { theme, toggleTheme } = useTheme();
 
-  useEffect(() => {
+  const loadCalendarPrefs = useCallback(() => {
+    setColorMode(readCalendarColorMode());
+    setTaskColors(readCalendarTaskColors());
     try {
-      const savedSize = localStorage.getItem("tasktracker-calendar-fontsize");
-      if (
+      const savedSize = localStorage.getItem(CALENDAR_STORAGE_KEYS.fontSize);
+      setCalendarFontSize(
         savedSize === "sm" ||
-        savedSize === "md" ||
-        savedSize === "lg" ||
-        savedSize === "xl"
-      ) {
-        setCalendarFontSize(savedSize);
-      }
-      const savedHeight = Number(
-        localStorage.getItem("tasktracker-calendar-hourheight")
+          savedSize === "md" ||
+          savedSize === "lg" ||
+          savedSize === "xl"
+          ? savedSize
+          : "md"
       );
-      if (savedHeight >= 48 && savedHeight <= 180) {
-        setHourHeight(savedHeight);
-      }
+      const savedHeight = Number(
+        localStorage.getItem(CALENDAR_STORAGE_KEYS.hourHeight)
+      );
+      setHourHeight(savedHeight >= 48 && savedHeight <= 180 ? savedHeight : 80);
     } catch {
       // ignore
     }
   }, []);
 
+  useEffect(() => {
+    loadCalendarPrefs();
+    window.addEventListener(PREFS_CHANGE_EVENT, loadCalendarPrefs);
+    return () => window.removeEventListener(PREFS_CHANGE_EVENT, loadCalendarPrefs);
+  }, [loadCalendarPrefs]);
+
+  function updateColorMode(mode: CalendarColorMode) {
+    setColorMode(mode);
+    try {
+      localStorage.setItem(CALENDAR_STORAGE_KEYS.colorMode, mode);
+    } catch {
+      // ignore
+    }
+  }
+
+  function updateTaskColor(taskId: string, color: CalendarColorId | null) {
+    setTaskColors((prev) => {
+      const next = { ...prev };
+      if (color === null) delete next[taskId];
+      else next[taskId] = color;
+      writeCalendarTaskColors(next);
+      return next;
+    });
+  }
+
+  function applyBulkTaskColors(taskIds: string[], color: CalendarColorId | null) {
+    setTaskColors((prev) => {
+      const next = { ...prev };
+      for (const taskId of taskIds) {
+        if (color === null) delete next[taskId];
+        else next[taskId] = color;
+      }
+      writeCalendarTaskColors(next);
+      return next;
+    });
+  }
+
+  function resetAllTaskColors() {
+    setTaskColors({});
+    writeCalendarTaskColors({});
+  }
+
   function updateFontSize(size: CalendarFontSize) {
     setCalendarFontSize(size);
     try {
-      localStorage.setItem("tasktracker-calendar-fontsize", size);
+      localStorage.setItem(CALENDAR_STORAGE_KEYS.fontSize, size);
     } catch {
       // ignore
     }
@@ -212,13 +276,49 @@ export function DailyBoard({
     const clamped = Math.min(180, Math.max(48, val));
     setHourHeight(clamped);
     try {
-      localStorage.setItem("tasktracker-calendar-hourheight", String(clamped));
+      localStorage.setItem(CALENDAR_STORAGE_KEYS.hourHeight, String(clamped));
     } catch {
       // ignore
     }
   }
 
   const [daysMap, setDaysMap] = useState<Record<string, DailyDayPayload>>({});
+  const bulkColorTasks = useMemo<BulkColorTaskItem[]>(() => {
+    const map = new Map<string, BulkColorTaskItem & { sortTime: string }>();
+    for (const day of Object.values(daysMap)) {
+      for (const occ of day.occurrences || []) {
+        if (!map.has(occ.taskId)) {
+          const st = occ.taskSnapshot.startTime || "";
+          const et = occ.taskSnapshot.endTime || "";
+          map.set(occ.taskId, {
+            taskId: occ.taskId,
+            title: occ.taskSnapshot.title,
+            timeLabel: st ? (et ? `${st}–${et}` : st) : undefined,
+            sortTime: st || "99:99",
+          });
+        }
+      }
+      for (const pt of day.plannedTasks || []) {
+        if (!map.has(pt.taskId)) {
+          const st = pt.startTime || "";
+          const et = pt.endTime || "";
+          map.set(pt.taskId, {
+            taskId: pt.taskId,
+            title: pt.title,
+            timeLabel: st ? (et ? `${st}–${et}` : st) : undefined,
+            sortTime: st || "99:99",
+          });
+        }
+      }
+    }
+    return Array.from(map.values())
+      .sort((a, b) =>
+        a.sortTime !== b.sortTime
+          ? a.sortTime.localeCompare(b.sortTime)
+          : a.title.localeCompare(b.title)
+      )
+      .map(({ taskId, title, timeLabel }) => ({ taskId, title, timeLabel }));
+  }, [daysMap]);
   const [loading, setLoading] = useState(true);
   const [isFetching, setIsFetching] = useState(false);
   const [panel, setPanel] = useState<"week" | "import" | null>(null);
@@ -310,6 +410,25 @@ export function DailyBoard({
     return () => request.current?.abort();
   }, [loadRange]);
 
+  useEffect(() => {
+    if (!listColorTaskId) return;
+    function handleDown(e: MouseEvent) {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest("[data-list-color-root]")) {
+        setListColorTaskId(null);
+      }
+    }
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setListColorTaskId(null);
+    }
+    document.addEventListener("mousedown", handleDown);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleDown);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [listColorTaskId]);
+
   // Outside click for popovers
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -332,8 +451,19 @@ export function DailyBoard({
         setSettingsOpen(false);
       }
     }
+    function handlePopoverEscape(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setSettingsOpen(false);
+        setViewMenuOpen(false);
+        setMonthPickerOpen(false);
+      }
+    }
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handlePopoverEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handlePopoverEscape);
+    };
   }, []);
 
   // Keyboard shortcuts D, W, M, Y, 4, T
@@ -597,6 +727,7 @@ export function DailyBoard({
   return (
     <div className="space-y-2.5">
       {/* Single Compact Google Calendar-style Top Toolbar */}
+      {!showDraft && (
       <div className="flex flex-wrap items-center justify-between gap-2 min-h-[40px]">
         {/* Left Navigation: Hôm nay + < > + Tháng MM, YYYY ▾ + Compact Progress */}
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -715,16 +846,20 @@ export function DailyBoard({
           >
             {completed}/{total} ({percent}%)
           </span>
-          <a
-            href={`/draft/${selectedDate}`}
-            target="_blank"
-            rel="noopener"
-            title="Mở trang nháp của ngày đang chọn trong tab mới"
-            className="ios-press inline-flex items-center gap-1.5 rounded-full border border-black/15 px-3 py-1 text-xs font-medium hover:bg-black/5 dark:border-white/25 dark:hover:bg-white/10"
+          <button
+            type="button"
+            aria-pressed={showDraft}
+            onClick={() => setShowDraft((v) => !v)}
+            title={showDraft ? "Đóng phần nháp" : "Mở phần nháp của ngày đang chọn trong khung lịch"}
+            className={`ios-press inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition ${
+              showDraft
+                ? "border-[#007aff] bg-[#007aff]/12 text-[#007aff] dark:border-[#8ab4f8] dark:bg-[#004a77]/70 dark:text-[#c2e7ff]"
+                : "border-black/15 hover:bg-black/5 dark:border-white/25 dark:hover:bg-white/10"
+            }`}
           >
             <NotebookPen className="size-3.5" />
             Nháp
-          </a>
+          </button>
           {isFetching && (
             <span className="text-[11px] font-medium text-[#86868b] dark:text-[#9aa0a6] animate-pulse">
               Đồng bộ...
@@ -732,14 +867,175 @@ export function DailyBoard({
           )}
         </div>
 
-        {/* Right Controls: Settings + View Selector Dropdown + Segmented Calendar/Tasks + Add Button */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Settings Button */}
+        {/* Left-aligned View Controls: 4 ngày ▾ + Tiến độ tuần + Nhập lịch AI + Calendar/Tasks toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+          <div className="flex flex-wrap items-center gap-2">
+          {/* Granularity Dropdown (4 ngày ▾) */}
+          <div className="relative" ref={viewMenuRef}>
+            <button
+              type="button"
+              onClick={() => setViewMenuOpen((v) => !v)}
+              className="ios-press flex items-center gap-1.5 rounded-full border border-black/15 dark:border-white/25 bg-white/80 dark:bg-[#3c4043]/60 px-3.5 py-1 text-xs font-medium text-[#1d1d1f] dark:text-[#e3e3e3] hover:bg-black/[0.05] dark:hover:bg-[#3c4043]"
+            >
+              <span>{GRANULARITY_LABELS[granularity]}</span>
+              <ChevronDown className="h-3.5 w-3.5 text-[#5f6368] dark:text-[#e3e3e3]" />
+            </button>
+
+            {viewMenuOpen && (
+              <div className="absolute left-0 top-full mt-1.5 z-40 w-72 rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#282a2c] py-2 shadow-2xl">
+                <div className="space-y-0.5">
+                  {VIEW_MENU_OPTIONS.map((opt) => {
+                    const active = granularity === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => {
+                          setGranularity(opt.key);
+                          setDisplayMode("calendar");
+                          setViewMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between px-4 py-2 text-sm transition ${
+                          active
+                            ? "bg-[#007aff]/10 dark:bg-white/[0.08] font-semibold text-[#007aff] dark:text-white"
+                            : "text-[#1d1d1f] dark:text-[#e3e3e3] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        <span className="text-xs font-medium text-[#86868b] dark:text-[#9aa0a6]">
+                          {opt.shortcut}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="my-2 border-t border-black/[0.08] dark:border-white/[0.12]" />
+
+                <div className="space-y-0.5">
+                  <button
+                    type="button"
+                    disabled={weekendToggleDisabled}
+                    onClick={() => setShowWeekends((v) => !v)}
+                    className={`flex w-full items-center gap-3 px-4 py-2 text-left text-sm transition ${
+                      weekendToggleDisabled
+                        ? "opacity-45 cursor-not-allowed text-[#86868b] dark:text-[#9aa0a6]"
+                        : "text-[#1d1d1f] dark:text-[#e3e3e3] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                    }`}
+                  >
+                    <span className="w-4 flex items-center justify-center">
+                      {showWeekends && (
+                        <Check className="h-4 w-4 text-[#007aff] dark:text-[#8ab4f8]" />
+                      )}
+                    </span>
+                    <span>Hiển thị các ngày cuối tuần</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowDeclined((v) => !v)}
+                    className="flex w-full items-center gap-3 px-4 py-2 text-left text-sm text-[#1d1d1f] dark:text-[#e3e3e3] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition"
+                  >
+                    <span className="w-4 flex items-center justify-center">
+                      {showDeclined && (
+                        <Check className="h-4 w-4 text-[#007aff] dark:text-[#8ab4f8]" />
+                      )}
+                    </span>
+                    <span>Hiển thị sự kiện bị từ chối</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowCompleted((v) => !v)}
+                    className="flex w-full items-center gap-3 px-4 py-2 text-left text-sm text-[#1d1d1f] dark:text-[#e3e3e3] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition"
+                  >
+                    <span className="w-4 flex items-center justify-center">
+                      {showCompleted && (
+                        <Check className="h-4 w-4 text-[#007aff] dark:text-[#8ab4f8]" />
+                      )}
+                    </span>
+                    <span>Hiển thị những việc cần làm đã hoàn tất</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            title="Xem biểu đồ hoàn thành theo từng ngày"
+            onClick={() => setPanel("week")}
+            className="ios-press inline-flex items-center gap-1.5 rounded-full bg-blue-500/10 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-500/20 dark:text-blue-300"
+          >
+            <ChartColumn className="size-3.5" />
+            Tiến độ tuần
+          </button>
+
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            onClick={() => setPanel("import")}
+            className="ios-press inline-flex items-center gap-1.5 rounded-full border border-black/15 px-3 py-1.5 text-xs font-medium hover:bg-black/5 dark:border-white/25 dark:hover:bg-white/10"
+          >
+            <Import className="size-3.5" /> Nhập lịch AI
+          </button>
+
+          {/* Segmented Toggle: Calendar vs Tasks */}
+          <div className="inline-flex rounded-full border border-black/15 dark:border-white/25 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => {
+                setDisplayMode("calendar");
+                setShowDraft(false);
+              }}
+              title="Chế độ Lịch"
+              className={`flex items-center justify-center px-3 py-1 transition ${
+                displayMode === "calendar" && !showDraft
+                  ? "bg-[#007aff] dark:bg-[#004a77] text-white dark:text-[#c2e7ff]"
+                  : "bg-transparent text-[#5f6368] dark:text-[#e3e3e3] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
+              }`}
+            >
+              <Calendar className="h-3.5 w-3.5" />
+            </button>
+            <div className="w-px bg-black/15 dark:bg-white/25" />
+            <button
+              type="button"
+              onClick={() => {
+                setDisplayMode("list");
+                setShowDraft(false);
+              }}
+              title="Chế độ Việc cần làm"
+              className={`flex items-center justify-center px-3 py-1 transition ${
+                displayMode === "list" && !showDraft
+                  ? "bg-[#007aff] dark:bg-[#004a77] text-white dark:text-[#c2e7ff]"
+                  : "bg-transparent text-[#5f6368] dark:text-[#e3e3e3] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
+              }`}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          </div>
+
+          <div className="flex items-center gap-2 ml-auto">
+          <button
+            type="button"
+            onClick={() => setShowCreate(true)}
+            className="ios-press flex items-center gap-1 rounded-full bg-[#0b57d0] hover:bg-[#0842a0] px-3.5 py-1 text-xs font-medium text-white shadow-sm"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Thêm Daily Task
+          </button>
+
+          {/* Combined Settings + Color Picker Button (always far-right so popover never clips behind sidebar) */}
           <div className="relative" ref={settingsRef}>
             <button
               type="button"
               onClick={() => setSettingsOpen((v) => !v)}
-              title="Cài đặt hiển thị"
+              aria-label="Cài đặt hiển thị & màu nền lịch"
+              aria-haspopup="dialog"
+              aria-expanded={settingsOpen}
+              title="Cài đặt hiển thị & màu nền lịch"
               className={`ios-press rounded-full border p-1.5 transition ${
                 settingsOpen
                   ? "border-[#007aff] dark:border-[#a8c7fa] bg-[#007aff]/10 dark:bg-[#a8c7fa]/15 text-[#007aff] dark:text-[#a8c7fa]"
@@ -750,13 +1046,75 @@ export function DailyBoard({
             </button>
 
             {settingsOpen && (
-              <div className="absolute right-0 top-full mt-1.5 z-40 w-64 rounded-2xl border border-black/10 dark:border-white/15 bg-white dark:bg-[#282a2c] p-3.5 shadow-2xl space-y-3.5">
+              <div
+                role="dialog"
+                aria-label="Cài đặt hiển thị lịch"
+                className="absolute right-0 top-full mt-1.5 z-40 w-72 max-h-[calc(100dvh-100px)] overflow-y-auto rounded-2xl border border-black/10 dark:border-white/15 bg-white dark:bg-[#282a2c] p-3.5 shadow-2xl space-y-3.5"
+              >
                 <div className="text-xs font-semibold uppercase tracking-wider text-[#6e6e73] dark:text-[#9aa0a6]">
                   Cài đặt hiển thị
                 </div>
 
+                {/* Color mode & pastel swatches */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs font-medium text-[#1d1d1f] dark:text-[#e3e3e3]">
+                    <span>Màu nền ô lịch</span>
+                    <span className="text-[11px] text-[#86868b] dark:text-[#9aa0a6]">
+                      {colorMode === "auto" ? "Đa sắc" : "1 màu"}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => updateColorMode("auto")}
+                    className={`flex w-full items-center justify-between rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                      colorMode === "auto"
+                        ? "border-[#007aff] bg-[#007aff]/10 text-[#007aff] dark:border-[#8ab4f8] dark:bg-[#8ab4f8]/15 dark:text-[#bfdbfe]"
+                        : "border-black/[0.08] dark:border-white/[0.12] text-[#1d1d1f] dark:text-[#e3e3e3] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                    }`}
+                  >
+                    <span>Tự động nhiều màu</span>
+                    <span className="flex items-center -space-x-1">
+                      {["#60a5fa", "#34d399", "#a78bfa", "#fb923c", "#f472b6"].map((c) => (
+                        <span
+                          key={c}
+                          className="h-2.5 w-2.5 rounded-full ring-1 ring-white dark:ring-[#282a2c]"
+                          style={{ backgroundColor: c }}
+                        />
+                      ))}
+                    </span>
+                  </button>
+
+                  <CalendarColorSwatches
+                    selected={colorMode === "auto" ? null : colorMode}
+                    ringOffsetClass="dark:ring-offset-[#282a2c]"
+                    onSelect={(id) => updateColorMode(id)}
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      setShowBulkColor(true);
+                    }}
+                    className="w-full rounded-xl bg-[#007aff]/10 dark:bg-[#8ab4f8]/15 px-3 py-1.5 text-xs font-semibold text-[#007aff] dark:text-[#bfdbfe] hover:bg-[#007aff]/20 dark:hover:bg-[#8ab4f8]/25 transition"
+                  >
+                    Gán màu hàng loạt…
+                  </button>
+
+                  {Object.keys(taskColors).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={resetAllTaskColors}
+                      className="w-full rounded-xl border border-black/[0.08] dark:border-white/[0.12] px-2.5 py-1 text-[11px] font-medium text-[#6e6e73] dark:text-[#9aa0a6] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                    >
+                      Đặt lại màu riêng ({Object.keys(taskColors).length})
+                    </button>
+                  )}
+                </div>
+
                 {/* Font size */}
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 pt-2 border-t border-black/[0.06] dark:border-white/10">
                   <div className="flex items-center justify-between text-xs font-medium text-[#1d1d1f] dark:text-[#e3e3e3]">
                     <span>Cỡ chữ lịch</span>
                     <span className="text-[11px] text-[#86868b] dark:text-[#9aa0a6]">
@@ -862,157 +1220,10 @@ export function DailyBoard({
               </div>
             )}
           </div>
-
-          {/* Granularity Dropdown (4 ngày ▾) */}
-          <div className="relative" ref={viewMenuRef}>
-            <button
-              type="button"
-              onClick={() => setViewMenuOpen((v) => !v)}
-              className="ios-press flex items-center gap-1.5 rounded-full border border-black/15 dark:border-white/25 bg-white/80 dark:bg-[#3c4043]/60 px-3.5 py-1 text-xs font-medium text-[#1d1d1f] dark:text-[#e3e3e3] hover:bg-black/[0.05] dark:hover:bg-[#3c4043]"
-            >
-              <span>{GRANULARITY_LABELS[granularity]}</span>
-              <ChevronDown className="h-3.5 w-3.5 text-[#5f6368] dark:text-[#e3e3e3]" />
-            </button>
-
-            {viewMenuOpen && (
-              <div className="absolute right-0 top-full mt-1.5 z-40 w-72 rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#282a2c] py-2 shadow-2xl">
-                <div className="space-y-0.5">
-                  {VIEW_MENU_OPTIONS.map((opt) => {
-                    const active = granularity === opt.key;
-                    return (
-                      <button
-                        key={opt.key}
-                        type="button"
-                        onClick={() => {
-                          setGranularity(opt.key);
-                          setDisplayMode("calendar");
-                          setViewMenuOpen(false);
-                        }}
-                        className={`flex w-full items-center justify-between px-4 py-2 text-sm transition ${
-                          active
-                            ? "bg-[#007aff]/10 dark:bg-white/[0.08] font-semibold text-[#007aff] dark:text-white"
-                            : "text-[#1d1d1f] dark:text-[#e3e3e3] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
-                        }`}
-                      >
-                        <span>{opt.label}</span>
-                        <span className="text-xs font-medium text-[#86868b] dark:text-[#9aa0a6]">
-                          {opt.shortcut}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="my-2 border-t border-black/[0.08] dark:border-white/[0.12]" />
-
-                <div className="space-y-0.5">
-                  <button
-                    type="button"
-                    disabled={weekendToggleDisabled}
-                    onClick={() => setShowWeekends((v) => !v)}
-                    className={`flex w-full items-center gap-3 px-4 py-2 text-left text-sm transition ${
-                      weekendToggleDisabled
-                        ? "opacity-45 cursor-not-allowed text-[#86868b] dark:text-[#9aa0a6]"
-                        : "text-[#1d1d1f] dark:text-[#e3e3e3] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
-                    }`}
-                  >
-                    <span className="w-4 flex items-center justify-center">
-                      {showWeekends && (
-                        <Check className="h-4 w-4 text-[#007aff] dark:text-[#8ab4f8]" />
-                      )}
-                    </span>
-                    <span>Hiển thị các ngày cuối tuần</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowDeclined((v) => !v)}
-                    className="flex w-full items-center gap-3 px-4 py-2 text-left text-sm text-[#1d1d1f] dark:text-[#e3e3e3] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition"
-                  >
-                    <span className="w-4 flex items-center justify-center">
-                      {showDeclined && (
-                        <Check className="h-4 w-4 text-[#007aff] dark:text-[#8ab4f8]" />
-                      )}
-                    </span>
-                    <span>Hiển thị sự kiện bị từ chối</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowCompleted((v) => !v)}
-                    className="flex w-full items-center gap-3 px-4 py-2 text-left text-sm text-[#1d1d1f] dark:text-[#e3e3e3] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition"
-                  >
-                    <span className="w-4 flex items-center justify-center">
-                      {showCompleted && (
-                        <Check className="h-4 w-4 text-[#007aff] dark:text-[#8ab4f8]" />
-                      )}
-                    </span>
-                    <span>Hiển thị những việc cần làm đã hoàn tất</span>
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
-
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            title="Xem biểu đồ hoàn thành theo từng ngày"
-            onClick={() => setPanel("week")}
-            className="ios-press inline-flex items-center gap-1.5 rounded-full bg-blue-500/10 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-500/20 dark:text-blue-300"
-          >
-            <ChartColumn className="size-3.5" />
-            Tiến độ tuần
-          </button>
-
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            onClick={() => setPanel("import")}
-            className="ios-press inline-flex items-center gap-1.5 rounded-full border border-black/15 px-3 py-1.5 text-xs font-medium hover:bg-black/5 dark:border-white/25 dark:hover:bg-white/10"
-          >
-            <Import className="size-3.5" /> Nhập lịch AI
-          </button>
-
-          {/* Segmented Toggle: Calendar vs Tasks */}
-          <div className="inline-flex rounded-full border border-black/15 dark:border-white/25 overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setDisplayMode("calendar")}
-              title="Chế độ Lịch"
-              className={`flex items-center justify-center px-3 py-1 transition ${
-                displayMode === "calendar"
-                  ? "bg-[#007aff] dark:bg-[#004a77] text-white dark:text-[#c2e7ff]"
-                  : "bg-transparent text-[#5f6368] dark:text-[#e3e3e3] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
-              }`}
-            >
-              <Calendar className="h-3.5 w-3.5" />
-            </button>
-            <div className="w-px bg-black/15 dark:bg-white/25" />
-            <button
-              type="button"
-              onClick={() => setDisplayMode("list")}
-              title="Chế độ Việc cần làm"
-              className={`flex items-center justify-center px-3 py-1 transition ${
-                displayMode === "list"
-                  ? "bg-[#007aff] dark:bg-[#004a77] text-white dark:text-[#c2e7ff]"
-                  : "bg-transparent text-[#5f6368] dark:text-[#e3e3e3] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
-              }`}
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setShowCreate(true)}
-            className="ios-press flex items-center gap-1 rounded-full bg-[#0b57d0] hover:bg-[#0842a0] px-3.5 py-1 text-xs font-medium text-white shadow-sm"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Thêm Daily Task
-          </button>
         </div>
       </div>
+      )}
 
       {/* Prompt to log learning record after completing linked Daily Task */}
       {journalPrompt && (
@@ -1052,7 +1263,14 @@ export function DailyBoard({
           </button>
         </div>
       )}
-      {(loading || isFetching) && !data ? (
+      {showDraft ? (
+        <DailyDraftPanel
+          key={selectedDate}
+          date={selectedDate}
+          embedded
+          onClose={() => setShowDraft(false)}
+        />
+      ) : (loading || isFetching) && !data ? (
         <div className="mac-card rounded-3xl p-8 text-center text-sm text-[#86868b] dark:text-[#9aa0a6]">
           Đang tải lịch ngày {selectedDate}...
         </div>
@@ -1068,6 +1286,9 @@ export function DailyBoard({
           showWeekends={showWeekends}
           showDeclined={showDeclined}
           showCompleted={showCompleted}
+          colorMode={colorMode}
+          taskColors={taskColors}
+          onSetTaskColor={updateTaskColor}
           onSelectDate={(d) => setSelectedDate(d)}
           onSwitchToDay={(d) => {
             setSelectedDate(d);
@@ -1078,32 +1299,51 @@ export function DailyBoard({
           onBackfillTask={(tid, d) => handleBackfill(tid, d)}
         />
       ) : (
-        <div className="space-y-3">
-          {visibleListOccurrences.map((occ) => (
+        <div className="space-y-2.5">
+          {visibleListOccurrences.map((occ) => {
+            const preset = resolveEventColor(occ.taskId, colorMode, taskColors);
+            const isExpanded = Boolean(expandedOccIds[occ._id]);
+            const hasNote = Boolean((noteDrafts[occ._id] ?? occ.note ?? "").trim());
+            const hasChecks = Boolean(occ.checks && occ.checks.length > 0);
+            const hasDetails = hasNote || hasChecks || Boolean(occ.taskSnapshot.notes);
+            const colorPickerOpen = listColorTaskId === occ._id;
+
+            return (
             <div
               key={occ._id}
-              className="mac-card rounded-2xl p-4 transition hover:border-black/[0.12] dark:hover:border-white/[0.18]"
+              style={
+                !occ.isCompleted
+                  ? (getCalendarColorVars(preset) as React.CSSProperties)
+                  : undefined
+              }
+              className={`relative rounded-2xl border px-4 py-2.5 transition-colors ${
+                colorPickerOpen ? "z-30" : "z-0"
+              } ${
+                occ.isCompleted
+                  ? "border-[#34c759]/40 bg-[#34c759]/12 dark:bg-[#2ea043]/18"
+                  : "cal-event-tinted"
+              }`}
             >
               <div className="flex items-start justify-between gap-3">
-                <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                <div className="flex items-start gap-3 min-w-0 flex-1">
                   <button
                     type="button"
                     onClick={() => toggleOccurrence(occ)}
-                    className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition ${
+                    className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition ${
                       occ.isCompleted
                         ? "border-[#34c759] bg-[#34c759] text-white"
-                        : "border-black/20 dark:border-white/25 bg-white dark:bg-transparent hover:border-[#007aff]"
+                        : "border-current/45 bg-white/60 dark:bg-transparent hover:bg-white/20"
                     }`}
                   >
                     {occ.isCompleted && (
-                      <Check className="h-3.5 w-3.5 stroke-[3]" />
+                      <Check className="h-3 w-3 stroke-[3]" />
                     )}
                   </button>
 
-                  <div className="min-w-0 flex-1 space-y-1">
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       {occ.taskSnapshot.startTime && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#007aff]/12 dark:bg-[#4b9cd3]/20 px-2.5 py-0.5 text-[11px] font-semibold text-[#007aff] dark:text-[#8ab4f8]">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-black/[0.06] dark:bg-white/[0.1] px-2 py-0.5 text-[11px] font-semibold">
                           <Clock className="h-3 w-3" />
                           {occ.taskSnapshot.startTime}
                           {occ.taskSnapshot.endTime
@@ -1113,14 +1353,12 @@ export function DailyBoard({
                       )}
                       <span
                         className={`text-sm font-semibold ${
-                          occ.isCompleted
-                            ? "line-through text-[#86868b] dark:text-[#787d84]"
-                            : "text-[#1d1d1f] dark:text-[#e3e3e3]"
+                          occ.isCompleted ? "line-through opacity-70" : ""
                         }`}
                       >
                         {occ.taskSnapshot.title}
                       </span>
-                      <span className="rounded-full bg-black/[0.05] dark:bg-white/[0.08] px-2.5 py-0.5 text-[11px] font-medium text-[#6e6e73] dark:text-[#9aa0a6]">
+                      <span className="rounded-full bg-black/[0.05] dark:bg-white/[0.08] px-2 py-0.5 text-[11px] font-medium text-[#6e6e73] dark:text-[#b0b5bc]">
                         {occ.taskSnapshot.workspaceName} /{" "}
                         {occ.taskSnapshot.listName}
                       </span>
@@ -1130,102 +1368,185 @@ export function DailyBoard({
                         </span>
                       )}
                       {occ.relatedTasks && occ.relatedTasks.length > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#007aff]/10 dark:bg-[#8ab4f8]/15 px-2.5 py-0.5 text-[11px] font-medium text-[#007aff] dark:text-[#8ab4f8]">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#007aff]/12 dark:bg-[#8ab4f8]/15 px-2 py-0.5 text-[11px] font-medium text-[#007aff] dark:text-[#bfdbfe]">
                           <BookOpen className="h-3 w-3" />
                           {occ.relatedTasks[0].title}
                         </span>
                       )}
-                    </div>
-
-                    {occ.taskSnapshot.notes && (
-                      <p className="text-xs text-[#6e6e73] dark:text-[#9aa0a6]">
-                        {occ.taskSnapshot.notes}
-                      </p>
-                    )}
-
-                    {/* Per-day sub-checklist */}
-                    {occ.checks && occ.checks.length > 0 && (
-                      <div className="mt-2.5 space-y-1.5 rounded-xl bg-[#f5f5f7] dark:bg-white/[0.04] p-2.5">
-                        {occ.checks.map((chk) => (
-                          <label
-                            key={chk.checklistItemId}
-                            className="flex items-center gap-2.5 text-xs cursor-pointer"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={chk.isCompleted}
-                              onChange={() =>
-                                toggleSubCheck(
-                                  occ,
-                                  chk.checklistItemId,
-                                  chk.isCompleted
-                                )
-                              }
-                              className="h-4 w-4 rounded accent-[#007aff]"
-                            />
-                            <span
-                              className={
-                                chk.isCompleted
-                                  ? "line-through text-[#86868b] dark:text-[#787d84]"
-                                  : "text-[#1d1d1f] dark:text-[#e3e3e3]"
-                              }
-                            >
-                              {chk.title}
-                            </span>
-                          </label>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Daily note */}
-                    <div className="pt-1.5 space-y-1">
-                      <input
-                        value={noteDrafts[occ._id] ?? occ.note ?? ""}
-                        onChange={(e) => {
-                          setNoteDrafts((p) => ({
-                            ...p,
-                            [occ._id]: e.target.value,
-                          }));
-                          if (noteErrors[occ._id]) {
-                            setNoteErrors((p) => {
-                              const next = { ...p };
-                              delete next[occ._id];
-                              return next;
-                            });
-                          }
-                        }}
-                        onBlur={() => saveOccurrenceNote(occ._id)}
-                        placeholder="Ghi chú riêng cho ngày này..."
-                        className="w-full rounded-xl bg-[#f5f5f7]/70 dark:bg-white/[0.05] px-3 py-1.5 text-xs text-[#1d1d1f] dark:text-[#e3e3e3] placeholder:text-[#aeaeb2] dark:placeholder:text-[#787d84] focus:bg-[#f5f5f7] dark:focus:bg-white/[0.08] focus:outline-none"
-                      />
-                      {noteErrors[occ._id] && (
-                        <div role="alert" className="flex items-center justify-between gap-2 px-1 text-[11px] text-red-500">
-                          <span>{noteErrors[occ._id]}</span>
-                          <button
-                            type="button"
-                            onClick={() => saveOccurrenceNote(occ._id)}
-                            className="shrink-0 underline hover:opacity-80"
-                          >
-                            Thử lại
-                          </button>
-                        </div>
+                      {hasChecks && !isExpanded && (
+                        <span className="rounded-full bg-black/[0.06] dark:bg-white/[0.1] px-2 py-0.5 text-[10.5px] font-medium tabular-nums">
+                          {occ.checks.filter((c) => c.isCompleted).length}/{occ.checks.length}
+                        </span>
                       )}
                     </div>
+
+                    {/* Expanded details (notes + sub-checklist + daily note) */}
+                    {isExpanded && (
+                      <div className="mt-2 space-y-2">
+                        {occ.taskSnapshot.notes && (
+                          <p className="text-xs opacity-80">
+                            {occ.taskSnapshot.notes}
+                          </p>
+                        )}
+                        {hasChecks && (
+                          <div className="space-y-1.5 rounded-xl bg-black/[0.04] dark:bg-black/20 p-2.5">
+                            {occ.checks.map((chk) => (
+                              <label
+                                key={chk.checklistItemId}
+                                className="flex items-center gap-2.5 text-xs cursor-pointer"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={chk.isCompleted}
+                                  onChange={() =>
+                                    toggleSubCheck(
+                                      occ,
+                                      chk.checklistItemId,
+                                      chk.isCompleted
+                                    )
+                                  }
+                                  className="h-4 w-4 rounded accent-[#007aff]"
+                                />
+                                <span
+                                  className={
+                                    chk.isCompleted
+                                      ? "line-through opacity-60"
+                                      : ""
+                                  }
+                                >
+                                  {chk.title}
+                                </span>
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                        <div className="space-y-1">
+                          <input
+                            value={noteDrafts[occ._id] ?? occ.note ?? ""}
+                            onChange={(e) => {
+                              setNoteDrafts((p) => ({
+                                ...p,
+                                [occ._id]: e.target.value,
+                              }));
+                              if (noteErrors[occ._id]) {
+                                setNoteErrors((p) => {
+                                  const next = { ...p };
+                                  delete next[occ._id];
+                                  return next;
+                                });
+                              }
+                            }}
+                            onBlur={() => saveOccurrenceNote(occ._id)}
+                            placeholder="Ghi chú riêng cho ngày này..."
+                            className="w-full rounded-xl bg-white/75 dark:bg-black/25 px-3 py-1.5 text-xs text-[#1d1d1f] dark:text-[#e3e3e3] placeholder:text-[#86868b] focus:bg-white dark:focus:bg-black/35 focus:outline-none"
+                          />
+                          {noteErrors[occ._id] && (
+                            <div role="alert" className="flex items-center justify-between gap-2 px-1 text-[11px] text-red-500">
+                              <span>{noteErrors[occ._id]}</span>
+                              <button
+                                type="button"
+                                onClick={() => saveOccurrenceNote(occ._id)}
+                                className="shrink-0 underline hover:opacity-80"
+                              >
+                                Thử lại
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                {!occ.parentArchived && (
+                {/* Row actions: expand/collapse + color swatch picker + edit */}
+                <div data-list-color-root className="relative flex shrink-0 items-center gap-0.5">
                   <button
-                    onClick={() => editItem(occ.taskId, occ.occurrenceDate)}
-                    title="Sửa riêng ngày này hoặc mở mẫu lặp"
-                    className="rounded-xl p-1.5 text-[#86868b] hover:bg-black/5 dark:hover:bg-white/10 hover:text-[#1d1d1f] dark:hover:text-white"
+                    type="button"
+                    onClick={() =>
+                      setExpandedOccIds((prev) => ({
+                        ...prev,
+                        [occ._id]: !isExpanded,
+                      }))
+                    }
+                    title={isExpanded ? "Thu gọn chi tiết" : "Mở rộng ghi chú & checklist"}
+                    aria-label={isExpanded ? "Thu gọn chi tiết" : "Mở rộng chi tiết"}
+                    aria-expanded={isExpanded}
+                    className={`relative rounded-lg p-1.5 transition hover:bg-black/[0.08] dark:hover:bg-white/[0.12] ${
+                      isExpanded ? "bg-black/[0.06] dark:bg-white/[0.1]" : "opacity-65 hover:opacity-100"
+                    }`}
                   >
-                    <Edit3 className="h-4 w-4" />
+                    <ChevronDown
+                      className={`h-4 w-4 transition-transform duration-150 ${
+                        isExpanded ? "rotate-180" : ""
+                      }`}
+                    />
+                    {hasDetails && !isExpanded && (
+                      <span
+                        aria-hidden
+                        className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-current opacity-80"
+                      />
+                    )}
                   </button>
-                )}
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setListColorTaskId((curr) =>
+                        curr === occ._id ? null : occ._id
+                      )
+                    }
+                    title="Chọn màu cho task này"
+                    aria-label={`Chọn màu cho ${occ.taskSnapshot.title}`}
+                    className="rounded-lg p-1.5 opacity-65 hover:opacity-100 hover:bg-black/[0.08] dark:hover:bg-white/[0.12] transition"
+                  >
+                    <Palette className="h-3.5 w-3.5" />
+                  </button>
+
+                  {colorPickerOpen && (
+                    <div
+                      role="dialog"
+                      aria-label={`Chọn màu cho ${occ.taskSnapshot.title}`}
+                      className="absolute right-0 top-full z-40 mt-1 w-48 rounded-2xl border border-black/[0.1] dark:border-white/[0.14] bg-white dark:bg-[#202124] p-2.5 shadow-2xl space-y-2"
+                    >
+                      <div className="flex items-center justify-between text-[10.5px] text-[#6e6e73] dark:text-[#9aa0a6]">
+                        <span>Màu nền</span>
+                        {taskColors[occ.taskId] && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateTaskColor(occ.taskId, null);
+                              setListColorTaskId(null);
+                            }}
+                            className="text-[#007aff] dark:text-[#8ab4f8] hover:underline"
+                          >
+                            Tự động
+                          </button>
+                        )}
+                      </div>
+                      <CalendarColorSwatches
+                        selected={taskColors[occ.taskId] ?? null}
+                        onSelect={(id) => {
+                          updateTaskColor(occ.taskId, id);
+                          setListColorTaskId(null);
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  {!occ.parentArchived && (
+                    <button
+                      onClick={() => editItem(occ.taskId, occ.occurrenceDate)}
+                      title="Sửa riêng ngày này hoặc mở mẫu lặp"
+                      className="rounded-lg p-1.5 opacity-65 hover:opacity-100 hover:bg-black/[0.08] dark:hover:bg-white/[0.12] transition"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
-          ))}
+            );
+          })}
 
           {/* Future Planned Preview */}
           {data?.mode === "future" &&
@@ -1301,6 +1622,8 @@ export function DailyBoard({
       {dayEdit && (
         <EditDailyItem
           item={dayEdit}
+          color={taskColors[dayEdit.taskId] ?? null}
+          onChangeColor={(nextColor) => updateTaskColor(dayEdit.taskId, nextColor)}
           onClose={() => setDayEdit(null)}
           onTemplate={() => {
             setEditingTaskId(dayEdit.taskId);
@@ -1375,6 +1698,18 @@ export function DailyBoard({
             loadRange(true);
             onShellRefresh();
           }}
+        />
+      )}
+
+      {showBulkColor && (
+        <BulkColorModal
+          tasks={bulkColorTasks}
+          colorMode={colorMode}
+          taskColors={taskColors}
+          onApplyBulk={applyBulkTaskColors}
+          onSetSingle={updateTaskColor}
+          onResetAll={resetAllTaskColors}
+          onClose={() => setShowBulkColor(false)}
         />
       )}
     </div>

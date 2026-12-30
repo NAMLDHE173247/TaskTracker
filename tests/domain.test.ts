@@ -5,7 +5,7 @@ import {
   slugify,
 } from "@/lib/domain/dates";
 import { doesRuleMatchDate } from "@/lib/domain/recurrence";
-import { computeChecklistProgress } from "@/lib/domain/progress";
+import { computeChecklistProgress, computeTasksProgress } from "@/lib/domain/progress";
 import { evaluateMasteryPromotion } from "@/lib/domain/mastery";
 import { validateCustomValues, type CustomFieldDefinition } from "@/lib/domain/custom-fields";
 import { parseTabularInput } from "@/lib/domain/tabular";
@@ -309,5 +309,70 @@ describe("Domain helpers", () => {
       groupIds: ["g1", "g2"],
       scopeLabel: "Tuần 1",
     });
+  });
+
+  it("computes overall and segmented tasks progress while ignoring archived tasks", () => {
+    const statuses = [
+      { _id: "s-todo", name: "Chưa học", color: "#64748b", category: "todo" as const, position: 0 },
+      { _id: "s-doing", name: "Đang học", color: "#3b82f6", category: "in_progress" as const, position: 1 },
+      { _id: "s-review", name: "Ôn tập", color: "#f59e0b", category: "in_progress" as const, position: 2 },
+      { _id: "s-done", name: "Hoàn thành", color: "#10b981", category: "done" as const, position: 3 },
+      { _id: "s-paused", name: "Tạm dừng", color: "#94a3b8", category: "paused" as const, position: 4 },
+    ];
+
+    const summary = computeTasksProgress(
+      [
+        { statusId: "s-done" },
+        { statusId: "s-done" },
+        { statusId: "s-done" },
+        { statusId: "s-review", checklistProgress: { completed: 7, total: 7 } },
+        { statusId: "s-review" },
+        { statusId: "s-doing" },
+        { statusId: "s-doing" },
+        { statusId: "s-doing" },
+        { statusId: "s-done", isArchived: true },
+      ],
+      statuses
+    );
+
+    expect(summary.total).toBe(8);
+    expect(summary.doneCount).toBe(3);
+    expect(summary.inProgressCount).toBe(5);
+    expect(summary.pausedCount).toBe(0);
+    expect(summary.todoCount).toBe(0);
+    expect(summary.completionPercent).toBe(38);
+    expect(summary.activePercent).toBe(100);
+    expect(summary.checklist).toEqual({ completed: 7, total: 7, percent: 100 });
+    expect(summary.filledSegments.map((s) => [s.name, s.count])).toEqual([
+      ["Hoàn thành", 3],
+      ["Ôn tập", 2],
+      ["Đang học", 3],
+    ]);
+
+    const empty = computeTasksProgress([], statuses);
+    expect(empty.total).toBe(0);
+    expect(empty.completionPercent).toBe(0);
+    expect(empty.filledSegments).toEqual([]);
+  });
+
+  it("treats unassigned and unknown statuses as todo in tasks progress", () => {
+    const statuses = [
+      { _id: "s-done", name: "Hoàn thành", color: "#10b981", category: "done" as const, position: 0 },
+    ];
+    const summary = computeTasksProgress(
+      [
+        { statusId: "s-done" },
+        { statusId: null },
+        { statusId: "missing-id" },
+        { statusId: "s-done" },
+      ],
+      statuses
+    );
+    expect(summary.total).toBe(4);
+    expect(summary.doneCount).toBe(2);
+    expect(summary.todoCount).toBe(2);
+    expect(summary.completionPercent).toBe(50);
+    expect(summary.filledSegments).toHaveLength(1);
+    expect(summary.segments.find((s) => s.statusId === null)?.count).toBe(2);
   });
 });

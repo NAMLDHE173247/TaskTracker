@@ -8,28 +8,23 @@ import { LoadingPanel } from "./LoadingPanel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  Archive,
-  Blocks,
-  Bot,
   Check,
   ChevronDown,
   ChevronRight,
-  Columns3,
   Copy,
-  Download,
-  FileSpreadsheet,
-  FolderPlus,
   Plus,
   RotateCcw,
-  SlidersHorizontal,
   X,
 } from "lucide-react";
 import { copyTextToClipboard } from "@/lib/clipboard";
+import { computeTasksProgress } from "@/lib/domain/progress";
 import {
   getCachedListBundle,
   invalidateListBundle,
   setCachedListBundle,
 } from "@/lib/list-bundle-cache";
+import { ListActionsMenu } from "./ListActionsMenu";
+import { GroupProgressMeter, ListProgressBar } from "./ProgressSummaryBar";
 import type {
   CustomFieldDTO,
   GroupDTO,
@@ -334,6 +329,14 @@ export function ListTasksView({
     }
   }
 
+  const listProgress = computeTasksProgress(tasks, statuses);
+  let lastUpdatedAt: string | null = null;
+  for (const t of tasks) {
+    if (t.updatedAt && (!lastUpdatedAt || t.updatedAt > lastUpdatedAt)) {
+      lastUpdatedAt = t.updatedAt;
+    }
+  }
+
   const byGroup = new Map<string, TaskDTO[]>();
   for (const task of filteredTasks) {
     const key = task.groupId && groupMap.has(task.groupId) ? task.groupId : "";
@@ -341,9 +344,28 @@ export function ListTasksView({
     items.push(task);
     byGroup.set(key, items);
   }
+  const activeByGroup = new Map<string, TaskDTO[]>();
+  for (const task of tasks) {
+    const key = task.groupId && groupMap.has(task.groupId) ? task.groupId : "";
+    const items = activeByGroup.get(key) ?? [];
+    items.push(task);
+    activeByGroup.set(key, items);
+  }
   const groupedSections = [
-    ...groups.map((group) => ({ group, items: byGroup.get(group._id) ?? [] })),
-    ...(byGroup.has("") ? [{ group: null, items: byGroup.get("")! }] : []),
+    ...groups.map((group) => ({
+      group,
+      items: byGroup.get(group._id) ?? [],
+      progress: computeTasksProgress(activeByGroup.get(group._id) ?? [], statuses),
+    })),
+    ...(byGroup.has("")
+      ? [
+          {
+            group: null,
+            items: byGroup.get("")!,
+            progress: computeTasksProgress(activeByGroup.get("") ?? [], statuses),
+          },
+        ]
+      : []),
   ];
 
   async function handleQuickStatusChange(taskId: string, nextStatusId: string) {
@@ -608,144 +630,51 @@ export function ListTasksView({
   }
 
   return (
-    <div className="space-y-5">
-      {/* Top Breadcrumb + Primary Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-xs font-medium text-[#86868b]">
-            {workspace?.name || "Workspace"} / {list.name}
-          </p>
-          <h1 className="text-2xl font-bold tracking-tight text-[#1d1d1f]">
-            {list.name}
-            <HelpTip label="Bảng tiến độ">Nhấn vào một dòng để mở chi tiết. Đổi trạng thái ngay trên bảng để lưu nhanh. Dùng Cột để chọn thông tin hiển thị hoặc Import để nhập nhiều mục từ bảng tính.</HelpTip>
-          </h1>
-        </div>
+    <div className="space-y-3.5">
+      {/* Compact single-row Header + View Tabs + Status Filter + Actions */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium leading-tight text-[#86868b] truncate">
+              {workspace?.name || "Workspace"} / {list.name}
+            </p>
+            <h1 className="text-xl font-bold leading-tight tracking-tight text-[#1d1d1f] whitespace-nowrap">
+              {list.name}
+              <HelpTip label="Bảng tiến độ">Nhấn vào một dòng để mở chi tiết. Đổi trạng thái ngay trên bảng để lưu nhanh. Dùng Cột để chọn thông tin hiển thị hoặc Import để nhập nhiều mục từ bảng tính.</HelpTip>
+            </h1>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {!isTimelineView && (
-            <>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <ActionTip
-                  label="Copy full tiến độ"
-                  description="Copy toàn bộ nội dung học, checklist, custom fields và lịch sử các buổi học của bảng này dưới dạng Markdown."
-                >
-                  <button
-                    onClick={() => copyProgressScope("full", {})}
-                    disabled={loadingScopeKey === "full"}
-                    className="ios-press flex items-center gap-1.5 rounded-xl bg-white border border-black/[0.08] px-3 py-2 text-xs font-medium text-[#1d1d1f] shadow-xs hover:bg-[#f5f5f7] disabled:opacity-50"
-                  >
-                    {copiedScopeKey === "full" ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-[#34c759]" />
-                        Đã copy full tiến độ
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5 text-[#5856d6]" />
-                        {loadingScopeKey === "full" ? "Đang tổng hợp..." : "Copy full tiến độ"}
-                      </>
-                    )}
-                  </button>
-                </ActionTip>
-                <ActionTip
-                  label="Xem trước tiến độ"
-                  description="Mở hộp thoại xem trước toàn bộ nội dung bảng tiến độ trước khi copy."
-                >
-                  <button
-                    onClick={() =>
-                      openProgressPreview("full", `${list.name} (Full tiến độ)`, {})
-                    }
-                    disabled={loadingScopeKey === "full"}
-                    className="ios-press rounded-xl bg-white border border-black/[0.08] px-2.5 py-2 text-xs font-medium text-[#6e6e73] shadow-xs hover:bg-[#f5f5f7]"
-                  >
-                    Xem
-                  </button>
-                </ActionTip>
-              </div>
-              <ActionTip
-                label="Cập nhật thành phần (AI)"
-                description="Lấy Prompt AI để thêm, sửa, đổi tên, di chuyển Giai đoạn & Nội dung học, tạo tối thiểu 5 checklist khung (Lý thuyết, Phỏng vấn, Bài tập)."
-              >
+          {views.length > 0 && (
+            <div className="flex items-center gap-0.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.07] p-0.5">
+              {views.map((v) => (
                 <button
-                  onClick={() => setAiUpdateMode("structure")}
-                  className="ios-press flex items-center gap-1.5 rounded-xl bg-[#007aff]/12 px-3 py-2 text-xs font-semibold text-[#007aff] hover:bg-[#007aff]/20"
+                  key={v._id}
+                  onClick={() => setActiveViewId(v._id)}
+                  className={`rounded-lg px-3 py-1 text-xs font-medium whitespace-nowrap transition ${
+                    v._id === activeView?._id
+                      ? "bg-white text-[#1d1d1f] shadow-sm"
+                      : "text-[#6e6e73] hover:text-[#1d1d1f]"
+                  }`}
                 >
-                  <Blocks className="h-3.5 w-3.5" />
-                  Cập nhật thành phần
+                  {v.name}
                 </button>
-              </ActionTip>
-              <ActionTip
-                label="Học tiếp & Cập nhật tiến độ (AI)"
-                description="Copy Prompt Học tiếp (dán 1 lần vào chat mới) hoặc Kết thúc buổi dự phòng, rồi dán JSON AI trả về để cập nhật Thành thạo, Trạng thái, Checklist & Ngày ôn."
-              >
-                <button
-                  onClick={() => setAiUpdateMode("progress")}
-                  className="ios-press flex items-center gap-1.5 rounded-xl bg-[#5856d6]/12 px-3 py-2 text-xs font-semibold text-[#5856d6] hover:bg-[#5856d6]/20"
-                >
-                  <Bot className="h-3.5 w-3.5" />
-                  Cập nhật tiến độ
-                </button>
-              </ActionTip>
-            </>
+              ))}
+            </div>
           )}
-          <ActionTip
-            label="Import từ bảng tính"
-            description="Dán hoặc tải dữ liệu từ Google Sheets / Excel / CSV để nhập hàng loạt bài học vào bảng."
-          >
-            <button
-              onClick={() => setShowImportModal(true)}
-              className="ios-press flex items-center gap-1.5 rounded-xl bg-white border border-black/[0.08] px-3 py-2 text-xs font-medium text-[#1d1d1f] shadow-xs hover:bg-[#f5f5f7]"
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5 text-[#34c759]" />
-              Import
-            </button>
-          </ActionTip>
-          <ActionTip
-            label="Export CSV"
-            description="Tải toàn bộ dữ liệu bảng hiện tại xuống thành file .csv để sao lưu hoặc mở bằng Excel."
-          >
-            <a
-              href={`/api/export/csv?listId=${list._id}`}
-              className="ios-press flex items-center gap-1.5 rounded-xl bg-white border border-black/[0.08] px-3 py-2 text-xs font-medium text-[#1d1d1f] shadow-xs hover:bg-[#f5f5f7]"
-            >
-              <Download className="h-3.5 w-3.5 text-[#007aff]" />
-              Export CSV
-            </a>
-          </ActionTip>
-          <ActionTip
-            label="Thêm Task mới"
-            description="Tạo thủ công một nội dung học / task mới và chọn giai đoạn, trạng thái, checklist ban đầu."
-          >
-            <button
-              onClick={() => setShowNewTask(true)}
-              className="ios-press flex items-center gap-1.5 rounded-2xl bg-[#007aff] px-4 py-2 text-xs font-medium text-white shadow-sm hover:bg-[#0066d6]"
-            >
-              <Plus className="h-4 w-4" />
-              Thêm Task
-            </button>
-          </ActionTip>
-        </div>
-      </div>
-
-      {/* View Switcher & Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1 rounded-2xl bg-black/[0.05] p-1">
-          {views.map((v) => (
-            <button
-              key={v._id}
-              onClick={() => setActiveViewId(v._id)}
-              className={`rounded-xl px-3.5 py-1.5 text-xs font-medium transition ${
-                v._id === activeView?._id
-                  ? "bg-white text-[#1d1d1f] shadow-sm"
-                  : "text-[#6e6e73] hover:text-[#1d1d1f]"
-              }`}
-            >
-              {v.name}
-            </button>
-          ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {showArchived && (
+            <button
+              type="button"
+              onClick={() => setShowArchived(false)}
+              className="h-8 rounded-xl border border-[#007aff]/40 bg-[#007aff]/10 px-2.5 text-xs font-medium text-[#007aff] dark:text-[#60a5fa] flex items-center gap-1 whitespace-nowrap"
+              title="Bấm để ẩn lại các mục đã lưu trữ"
+            >
+              Đang hiện lưu trữ
+              <X className="h-3 w-3" />
+            </button>
+          )}
           <ActionTip
             label="Lọc theo trạng thái"
             description="Chỉ hiển thị các bài học đang ở trạng thái bạn chọn (Chưa học, Đang học, Ôn tập, Hoàn thành...)."
@@ -753,7 +682,7 @@ export function ListTasksView({
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="rounded-xl border border-black/[0.08] bg-white px-3 py-1.5 text-xs text-[#1d1d1f]"
+              className="h-8 rounded-xl border border-black/[0.08] bg-white px-2.5 text-xs text-[#1d1d1f]"
             >
               <option value="">Tất cả trạng thái</option>
               {statuses.map((s) => (
@@ -763,64 +692,47 @@ export function ListTasksView({
               ))}
             </select>
           </ActionTip>
-
-          <ActionTip
-            label="Hiện mục đã lưu trữ"
-            description="Bật/tắt hiển thị các bài học đã được lưu trữ (ẩn khỏi bảng chính nhưng vẫn giữ lịch sử)."
-          >
-            <button
-              onClick={() => setShowArchived((v) => !v)}
-              className={`rounded-xl border px-3 py-1.5 text-xs font-medium flex items-center gap-1 ${
-                showArchived
-                  ? "border-[#007aff] bg-[#007aff]/10 text-[#007aff]"
-                  : "border-black/[0.08] bg-white text-[#6e6e73]"
-              }`}
-            >
-              <Archive className="h-3.5 w-3.5" />
-              {showArchived ? "Đang hiện lưu trữ" : "Lưu trữ"}
-            </button>
-          </ActionTip>
-
-          <ActionTip
-            label="Thêm Giai đoạn / Nhóm"
-            description="Tạo một nhóm mới (ví dụ: Method, C# Core, OOP) để phân loại các bài học trong bảng."
-          >
-            <button
-              onClick={() => setShowGroupInput((v) => !v)}
-              className="rounded-xl border border-black/[0.08] bg-white px-3 py-1.5 text-xs font-medium text-[#1d1d1f] flex items-center gap-1 hover:bg-[#f5f5f7]"
-            >
-              <FolderPlus className="h-3.5 w-3.5 text-[#86868b]" />
-              + Nhóm
-            </button>
-          </ActionTip>
-
-          <ActionTip
-            label="Quản lý Custom Fields"
-            description="Tạo hoặc chỉnh sửa các cột dữ liệu tùy chỉnh riêng cho bảng này (chữ, số, chọn một/nhiều, ngày)."
-          >
-            <button
-              onClick={() => setShowCustomFieldsModal(true)}
-              className="rounded-xl border border-black/[0.08] bg-white px-3 py-1.5 text-xs font-medium text-[#1d1d1f] flex items-center gap-1 hover:bg-[#f5f5f7]"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5 text-[#86868b]" />
-              Custom Fields
-            </button>
-          </ActionTip>
-
-          {activeView && (
-            <ActionTip
-              label="Ẩn / Hiện cột"
-              description="Chọn những cột thông tin nào được hiển thị trên bảng (Thành thạo, Trạng thái, Checklist, Ngày ôn...)."
-            >
-              <button
-                onClick={() => setShowColumnsModal(true)}
-                className="rounded-xl border border-black/[0.08] bg-white px-3 py-1.5 text-xs font-medium text-[#1d1d1f] flex items-center gap-1 hover:bg-[#f5f5f7]"
-              >
-                <Columns3 className="h-3.5 w-3.5 text-[#86868b]" />
-                Cột ({visibleColumns.length})
-              </button>
-            </ActionTip>
+          {copiedScopeKey === "full" && (
+            <span className="inline-flex h-8 items-center gap-1 rounded-xl bg-[#34c759]/12 px-2.5 text-xs font-medium text-[#248a3d] dark:text-[#4ade80] whitespace-nowrap">
+              <Check className="h-3.5 w-3.5" />
+              Đã copy
+            </span>
           )}
+          <ActionTip
+            label="Thêm Task mới"
+            description="Tạo thủ công một nội dung học / task mới và chọn giai đoạn, trạng thái, checklist ban đầu."
+          >
+            <button
+              onClick={() => setShowNewTask(true)}
+              className="ios-press flex h-8 items-center gap-1.5 rounded-xl bg-[#007aff] px-3.5 text-xs font-medium text-white shadow-sm hover:bg-[#0066d6] whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Thêm Task
+            </button>
+          </ActionTip>
+          <ListActionsMenu
+            listId={list._id}
+            isTimelineView={isTimelineView}
+            loadingCopyFull={loadingScopeKey === "full"}
+            copiedFull={copiedScopeKey === "full"}
+            showArchived={showArchived}
+            visibleColumnCount={visibleColumns.length}
+            hasActiveView={Boolean(activeView)}
+            totalTasks={listProgress.total}
+            completionPercent={listProgress.completionPercent}
+            lastUpdatedAt={lastUpdatedAt}
+            onCopyFull={() => copyProgressScope("full", {})}
+            onPreviewProgress={() =>
+              openProgressPreview("full", `${list.name} (Full tiến độ)`, {})
+            }
+            onOpenAiStructure={() => setAiUpdateMode("structure")}
+            onOpenAiProgress={() => setAiUpdateMode("progress")}
+            onOpenImport={() => setShowImportModal(true)}
+            onToggleGroupInput={() => setShowGroupInput((v) => !v)}
+            onOpenCustomFields={() => setShowCustomFieldsModal(true)}
+            onOpenColumns={() => setShowColumnsModal(true)}
+            onToggleArchived={() => setShowArchived((v) => !v)}
+          />
         </div>
       </div>
 
@@ -846,7 +758,7 @@ export function ListTasksView({
       )}
 
       {/* Stats strip & Quick Filters for Media Catalog / Timeline */}
-      {(hasMediaCatalogFields || isTimelineView) && (
+      {(hasMediaCatalogFields || isTimelineView) ? (
         <div className="space-y-3">
           <div className="flex flex-wrap gap-2">
             <button
@@ -890,6 +802,15 @@ export function ListTasksView({
               );
             })}
           </div>
+
+          <ListProgressBar
+            summary={listProgress}
+            statusFilter={statusFilter}
+            onToggleStatus={(id) =>
+              setStatusFilter((prev) => (prev === id ? "" : id))
+            }
+            compact
+          />
 
           <div className="flex flex-wrap items-center gap-2">
             <input
@@ -936,6 +857,14 @@ export function ListTasksView({
             )}
           </div>
         </div>
+      ) : (
+        <ListProgressBar
+          summary={listProgress}
+          statusFilter={statusFilter}
+          onToggleStatus={(id) =>
+            setStatusFilter((prev) => (prev === id ? "" : id))
+          }
+        />
       )}
 
       {/* Timeline View or Grouped Sections Table */}
@@ -975,6 +904,10 @@ export function ListTasksView({
                     {section.items.length}
                   </span>
                 </button>
+                <GroupProgressMeter
+                  summary={section.progress}
+                  groupName={section.group ? section.group.name : "Chưa phân nhóm"}
+                />
                 {section.group && section.items.length > 0 && (
                   <button
                     type="button"

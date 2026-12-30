@@ -1,8 +1,15 @@
 "use client";
 
 import { layoutTimedEvents } from "@/lib/domain/calendar-layout";
+import {
+  getCalendarColorVars,
+  resolveEventColor,
+  type CalendarColorId,
+  type CalendarColorMode,
+} from "@/lib/domain/calendar-colors";
+import { CalendarColorSwatches } from "./CalendarColorSwatches";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Edit3, Plus } from "lucide-react";
+import { Check, Edit3, MoreHorizontal, Plus } from "lucide-react";
 import type { DailyOccurrenceDTO } from "@/types/tracker";
 
 export type CalendarGranularity = "day" | "4days" | "week" | "month" | "year";
@@ -192,6 +199,9 @@ export function CalendarGrid({
   showWeekends,
   showDeclined,
   showCompleted,
+  colorMode = "auto",
+  taskColors = {},
+  onSetTaskColor,
   onSelectDate,
   onSwitchToDay,
   onToggleOccurrence,
@@ -208,6 +218,9 @@ export function CalendarGrid({
   showWeekends: boolean;
   showDeclined: boolean;
   showCompleted: boolean;
+  colorMode?: CalendarColorMode;
+  taskColors?: Record<string, CalendarColorId>;
+  onSetTaskColor?: (taskId: string, color: CalendarColorId | null) => void;
   onSelectDate: (dateStr: string) => void;
   onSwitchToDay: (dateStr: string) => void;
   onToggleOccurrence: (occ: DailyOccurrenceDTO) => void;
@@ -217,7 +230,63 @@ export function CalendarGrid({
   const fs = FONT_SIZE_CONFIG[fontSize];
   const hourHeight = hourHeightOverride ?? fs.hourHeight;
   const scrollRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [nowMinutes, setNowMinutes] = useState(getVietnamNowMinutes);
+  const [eventMenu, setEventMenu] = useState<{
+    taskId: string;
+    title: string;
+    date: string;
+    top: number;
+    left: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!eventMenu) return;
+    function handleDown(e: MouseEvent) {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setEventMenu(null);
+      }
+    }
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setEventMenu(null);
+    }
+    function handleScroll() {
+      setEventMenu(null);
+    }
+    document.addEventListener("mousedown", handleDown);
+    document.addEventListener("keydown", handleKey);
+    window.addEventListener("scroll", handleScroll, true);
+    return () => {
+      document.removeEventListener("mousedown", handleDown);
+      document.removeEventListener("keydown", handleKey);
+      window.removeEventListener("scroll", handleScroll, true);
+    };
+  }, [eventMenu]);
+
+  function openEventMenu(
+    e: React.MouseEvent<HTMLButtonElement>,
+    taskId: string,
+    title: string,
+    date: string
+  ) {
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const menuWidth = 216;
+    const menuHeight = 148;
+    const left = Math.min(
+      window.innerWidth - menuWidth - 8,
+      Math.max(8, rect.right - menuWidth)
+    );
+    const top =
+      rect.bottom + menuHeight + 8 > window.innerHeight
+        ? Math.max(8, rect.top - menuHeight - 6)
+        : rect.bottom + 6;
+    setEventMenu((curr) =>
+      curr && curr.taskId === taskId && curr.date === date
+        ? null
+        : { taskId, title, date, top, left }
+    );
+  }
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -448,10 +517,20 @@ export function CalendarGrid({
                             ? "border border-[#7cacf8] bg-transparent"
                             : ev.isCompleted
                               ? "bg-[#34c759]"
-                              : ev.isPlanned
-                                ? "bg-[#7cacf8]/60"
-                                : "bg-[#4b9cd3] dark:bg-[#539bf5]"
+                              : ""
                         }`}
+                        style={
+                          !ev.isDeclined && !ev.isCompleted
+                            ? {
+                                backgroundColor: resolveEventColor(
+                                  ev.taskId,
+                                  colorMode,
+                                  taskColors
+                                ).swatch,
+                                opacity: ev.isPlanned ? 0.65 : 1,
+                              }
+                            : undefined
+                        }
                       />
                       <span className="truncate">
                         {ev.startTime && (
@@ -567,15 +646,24 @@ export function CalendarGrid({
                 {/* Unscheduled / All-day strip */}
                 {allDayEvents.length > 0 && (
                   <div className="max-h-[min(24dvh,7rem)] overflow-y-auto px-1 pb-1 space-y-0.5 border-t border-black/[0.04] dark:border-white/[0.06] pt-1">
-                    {allDayEvents.map((ev) => (
+                    {allDayEvents.map((ev) => {
+                      const preset = resolveEventColor(ev.taskId, colorMode, taskColors);
+                      return (
                       <div
                         key={ev.id}
-                        className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                        style={
+                          !ev.isDeclined && !ev.isCompleted
+                            ? (getCalendarColorVars(preset, ev.isPlanned) as React.CSSProperties)
+                            : undefined
+                        }
+                        className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium ${
                           ev.isDeclined
-                            ? "border border-dashed border-[#ff9500]/60 text-[#ff9500] bg-[#ff9500]/10"
+                            ? "border-dashed border-[#ff9500]/60 text-[#ff9500] bg-[#ff9500]/10"
                             : ev.isCompleted
-                              ? "bg-[#34c759]/20 text-[#1d7a34] dark:text-[#7ee787] line-through opacity-80"
-                              : "bg-[#4b9cd3] text-[#0b192c] dark:bg-[#539bf5] dark:text-[#0d1117]"
+                              ? "border-[#34c759]/40 bg-[#34c759]/18 text-[#1d7a34] dark:text-[#a7f3d0] line-through opacity-80"
+                              : ev.isPlanned
+                                ? "cal-event-tinted border-dashed"
+                                : "cal-event-tinted"
                         }`}
                       >
                         {ev.occurrence && (
@@ -606,7 +694,8 @@ export function CalendarGrid({
                           {ev.title}
                         </button>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -699,6 +788,10 @@ export function CalendarGrid({
                   const timeLabel = ev.endTime
                     ? `${formatShortTime(ev.startTime!)} – ${formatShortTime(ev.endTime)}`
                     : formatShortTime(ev.startTime!);
+                  const preset = resolveEventColor(ev.taskId, colorMode, taskColors);
+                  const tintVars = !ev.isCompleted
+                    ? (getCalendarColorVars(preset, ev.isPlanned) as React.CSSProperties)
+                    : undefined;
 
                   return (
                     <div
@@ -708,14 +801,15 @@ export function CalendarGrid({
                         height: ev.height - gap,
                         left: `calc(${leftPct}% + 2px)`,
                         width: `calc(${widthPct}% - 4px)`,
+                        ...tintVars,
                       }}
                       title={`${ev.title} · ${timeLabel}`}
                       className={`group absolute z-10 rounded-md px-1.5 leading-tight overflow-hidden flex flex-col transition border ${compact ? "justify-center text-[11px]" : "py-1 " + fs.eventText} ${
                         ev.isCompleted
-                          ? "bg-[#34c759]/25 dark:bg-[#2ea043]/30 text-[#1d7a34] dark:text-[#aff5b4] border-[#34c759]/60"
+                          ? "bg-[#34c759]/18 dark:bg-[#2ea043]/22 text-[#1d7a34] dark:text-[#a7f3d0] border-[#34c759]/45"
                           : ev.isPlanned
-                            ? "bg-[#007aff]/15 dark:bg-[#4b9cd3]/25 text-[#0051a8] dark:text-[#93c5fd] border-dashed border-[#007aff]/50"
-                            : "bg-[#4b9cd3] dark:bg-[#5294cf] text-[#0b192c] dark:text-[#0d1117] border-black/25 dark:border-[#131314]/80 hover:brightness-105"
+                            ? "cal-event-tinted border-dashed"
+                            : "cal-event-tinted"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-1 min-w-0 shrink-0">
@@ -730,7 +824,7 @@ export function CalendarGrid({
                               className={`${compact ? "size-3" : "size-3.5"} shrink-0 rounded-full border flex items-center justify-center transition ${
                                 ev.isCompleted
                                   ? "bg-[#34c759] border-[#34c759] text-white"
-                                  : "border-current/40 hover:bg-black/10"
+                                  : "border-current/45 hover:bg-white/15"
                               }`}
                               title={
                                 ev.isCompleted
@@ -757,11 +851,12 @@ export function CalendarGrid({
                         </div>
                         <button
                           type="button"
-                          onClick={() => onEditTask(ev.taskId, iso)}
-                          className="hidden group-hover:block group-focus-within:block shrink-0 rounded hover:bg-black/10"
-                          title="Chỉnh sửa"
+                          onClick={(e) => openEventMenu(e, ev.taskId, ev.title, iso)}
+                          className="hidden group-hover:flex group-focus-within:flex shrink-0 h-4 w-4 items-center justify-center rounded hover:bg-black/15 dark:hover:bg-white/15"
+                          title="Đổi màu / chỉnh sửa"
+                          aria-label={`Tùy chọn cho ${ev.title}`}
                         >
-                          <Edit3 className="h-3 w-3" />
+                          <MoreHorizontal className="h-3.5 w-3.5" />
                         </button>
                       </div>
 
@@ -782,6 +877,60 @@ export function CalendarGrid({
         </div>
       </div>
       </div>
+
+      {eventMenu && (
+        <div
+          ref={menuRef}
+          role="dialog"
+          aria-label={`Chọn màu cho ${eventMenu.title}`}
+          style={{ top: eventMenu.top, left: eventMenu.left }}
+          className="fixed z-50 w-[216px] rounded-2xl border border-black/[0.1] dark:border-white/[0.14] bg-white dark:bg-[#202124] p-3 shadow-[0_12px_32px_rgba(0,0,0,0.18)] dark:shadow-[0_14px_40px_rgba(0,0,0,0.65)] space-y-2.5"
+        >
+          <div className="truncate text-[11px] font-semibold text-[#1d1d1f] dark:text-[#e3e3e3]">
+            {eventMenu.title}
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[10.5px] text-[#6e6e73] dark:text-[#9aa0a6]">
+              <span>Màu nền nhạt</span>
+              {taskColors[eventMenu.taskId] && onSetTaskColor && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSetTaskColor(eventMenu.taskId, null);
+                    setEventMenu(null);
+                  }}
+                  className="text-[#007aff] dark:text-[#8ab4f8] hover:underline"
+                >
+                  Tự động
+                </button>
+              )}
+            </div>
+            <CalendarColorSwatches
+              selected={taskColors[eventMenu.taskId] ?? null}
+              onSelect={(id) => {
+                onSetTaskColor?.(eventMenu.taskId, id);
+                setEventMenu(null);
+              }}
+            />
+          </div>
+
+          <div className="border-t border-black/[0.07] dark:border-white/[0.09] pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                const { taskId, date } = eventMenu;
+                setEventMenu(null);
+                onEditTask(taskId, date);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-[#1d1d1f] dark:text-[#e3e3e3] hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+            >
+              <Edit3 className="h-3.5 w-3.5 text-[#6e6e73] dark:text-[#9aa0a6]" />
+              Chỉnh sửa lịch
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

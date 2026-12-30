@@ -16,6 +16,8 @@ import {
   CalendarCheck,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Download,
   FolderPlus,
   LogOut,
@@ -35,6 +37,7 @@ import { useTheme } from "./ThemeProvider";
 const WorkspaceModal = dynamic(() => import("./WorkspaceModal").then((m) => m.WorkspaceModal), { loading: LoadingPanel });
 const ListModal = dynamic(() => import("./ListModal").then((m) => m.ListModal), { loading: LoadingPanel });
 const StatusManagerModal = dynamic(() => import("./StatusManagerModal").then((m) => m.StatusManagerModal), { loading: LoadingPanel });
+const SystemSettingsModal = dynamic(() => import("./SystemSettingsModal").then((m) => m.SystemSettingsModal), { loading: LoadingPanel });
 
 export function Sidebar({
   workspaces,
@@ -57,6 +60,7 @@ export function Sidebar({
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [showArchived, setShowArchived] = useState(false);
   const [showWorkspaceModal, setShowWorkspaceModal] = useState(false);
+  const [showSystemSettings, setShowSystemSettings] = useState(false);
   const [listModalWs, setListModalWs] = useState<WorkspaceDTO | null>(null);
   const [statusModalWs, setStatusModalWs] = useState<WorkspaceDTO | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<
@@ -238,12 +242,38 @@ export function Sidebar({
             Workspaces
             <HelpTip label="Workspace và List">Tạo Workspace cho một lĩnh vực, rồi nhấn dấu cộng cạnh tên để thêm List. Chọn kiểu bảng để theo dõi tiến độ hoặc kiểu lịch để quản lý việc lặp lại.</HelpTip>
           </p>
-          <button
-            onClick={() => setShowWorkspaceModal(true)}
-            className="text-[11px] font-medium text-[#007aff] dark:text-[#60a5fa] hover:underline"
-          >
-            + Mới
-          </button>
+          <div className="flex items-center gap-1.5">
+            {activeWorkspaces.length > 0 && (() => {
+              const anyExpanded = activeWorkspaces.some((ws) => isExpanded(ws._id));
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next: Record<string, boolean> = {};
+                    for (const ws of activeWorkspaces) {
+                      next[ws._id] = !anyExpanded;
+                    }
+                    setExpanded(next);
+                  }}
+                  title={anyExpanded ? "Thu gọn tất cả workspace" : "Mở rộng tất cả workspace"}
+                  aria-label={anyExpanded ? "Thu gọn tất cả workspace" : "Mở rộng tất cả workspace"}
+                  className="rounded-md p-1 text-[#86868b] dark:text-[#9aa0a6] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-[#1d1d1f] dark:hover:text-white transition"
+                >
+                  {anyExpanded ? (
+                    <ChevronsDownUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronsUpDown className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              );
+            })()}
+            <button
+              onClick={() => setShowWorkspaceModal(true)}
+              className="text-[11px] font-medium text-[#007aff] dark:text-[#60a5fa] hover:underline"
+            >
+              + Mới
+            </button>
+          </div>
         </div>
 
         <div className="space-y-1.5">
@@ -452,6 +482,15 @@ export function Sidebar({
         </a>
         <button
           type="button"
+          onClick={() => setShowSystemSettings(true)}
+          title="Cài đặt hệ thống"
+          aria-label="Cài đặt hệ thống"
+          className="ios-press rounded-xl bg-black/[0.05] dark:bg-white/[0.07] p-2 text-[#6e6e73] dark:text-[#e3e3e3] hover:bg-black/[0.09] dark:hover:bg-white/[0.12]"
+        >
+          <Settings className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
           onClick={toggleTheme}
           title={theme === "dark" ? "Chế độ ban ngày" : "Chế độ ban đêm"}
           className="ios-press rounded-xl bg-black/[0.05] dark:bg-white/[0.07] p-2 text-[#6e6e73] dark:text-[#e3e3e3] hover:bg-black/[0.09] dark:hover:bg-white/[0.12]"
@@ -492,6 +531,13 @@ export function Sidebar({
           workspace={statusModalWs}
           onClose={() => setStatusModalWs(null)}
           onUpdated={onRefresh}
+        />
+      )}
+
+      {showSystemSettings && (
+        <SystemSettingsModal
+          onClose={() => setShowSystemSettings(false)}
+          onLogout={handleLogout}
         />
       )}
 

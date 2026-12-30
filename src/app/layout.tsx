@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Script from "next/script";
 import { Be_Vietnam_Pro, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/ThemeProvider";
@@ -25,10 +26,13 @@ const themeInitScript = `
 (function(){
   try {
     var t = localStorage.getItem('tasktracker-theme');
-    if (t === 'light') {
-      document.documentElement.classList.remove('dark');
-    } else {
+    var isDark = t === 'system'
+      ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
+      : t !== 'light';
+    if (isDark) {
       document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
     }
   } catch (e) {
     document.documentElement.classList.add('dark');
@@ -47,10 +51,10 @@ export default function RootLayout({
       className={`${sans.variable} ${mono.variable} dark`}
       suppressHydrationWarning
     >
-      <head>
-        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
-      </head>
       <body className="min-h-screen font-sans antialiased">
+        <Script id="tasktracker-theme-init" strategy="beforeInteractive">
+          {themeInitScript}
+        </Script>
         <ThemeProvider>{children}</ThemeProvider>
       </body>
     </html>

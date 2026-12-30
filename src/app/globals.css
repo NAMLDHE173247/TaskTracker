@@ -106,3 +106,14 @@ body {
 .ios-press:active {
   transform: scale(0.97);
 }
+
+.cal-event-tinted {
+  background-color: var(--ev-bg);
+  border-color: var(--ev-border);
+  color: var(--ev-text);
+}
+.dark .cal-event-tinted {
+  background-color: var(--ev-bg-dark);
+  border-color: var(--ev-border-dark);
+  color: var(--ev-text-dark);
+}

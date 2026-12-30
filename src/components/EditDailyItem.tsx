@@ -2,15 +2,24 @@
 
 import { useState } from "react";
 import { CalendarDays, Repeat2 } from "lucide-react";
+import { type CalendarColorId } from "@/lib/domain/calendar-colors";
 import type { ScheduleFields } from "@/lib/domain/schedule";
+import { CalendarColorSwatches } from "./CalendarColorSwatches";
 import { DailyDialog } from "./DailyDialog";
 
 export type DayEdit = ScheduleFields & { date: string; taskId: string; listId: string };
 
 export function EditDailyItem({
-  item, onTemplate, onClose, onSaved,
+  item,
+  color = null,
+  onChangeColor,
+  onTemplate,
+  onClose,
+  onSaved,
 }: {
   item: DayEdit;
+  color?: CalendarColorId | null;
+  onChangeColor?: (color: CalendarColorId | null) => void;
   onTemplate: () => void;
   onClose: () => void;
   onSaved: (fields: ScheduleFields) => void;
@@ -72,6 +81,28 @@ export function EditDailyItem({
         <label className="block">Ghi chú công việc
           <textarea className={input} rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={8000} />
         </label>
+        {onChangeColor && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span>Màu nền (áp dụng cho cả Lịch & Danh sách)</span>
+              {color && (
+                <button
+                  type="button"
+                  onClick={() => onChangeColor(null)}
+                  className="text-[11px] font-medium text-blue-600 dark:text-blue-300 hover:underline"
+                >
+                  Tự động
+                </button>
+              )}
+            </div>
+            <CalendarColorSwatches
+              selected={color}
+              columnsClass="grid-cols-8 gap-1.5"
+              swatchHeightClass="h-8"
+              onSelect={(id) => onChangeColor(color === id ? null : id)}
+            />
+          </div>
+        )}
         {error && <p role="alert" className="text-red-500">{error}</p>}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button type="button" disabled={saving} className="flex items-center gap-1.5 py-2 text-blue-600 dark:text-blue-300"
