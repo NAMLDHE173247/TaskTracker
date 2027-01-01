@@ -2,6 +2,7 @@
 
 import type { DayEdit } from "./EditDailyItem";
 import { HelpTip } from "./HelpTip";
+import { copyTextToClipboard } from "@/lib/clipboard";
 
 import dynamic from "next/dynamic";
 import { LoadingPanel } from "./LoadingPanel";
@@ -20,6 +21,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Copy,
   Edit3,
   Moon,
   Palette,
@@ -49,6 +51,7 @@ import type {
   WorkspaceDTO,
 } from "@/types/tracker";
 import {
+  buildEventsForDay,
   CalendarGrid,
   type CalendarFontSize,
   type CalendarGranularity,
@@ -354,6 +357,33 @@ export function DailyBoard({
   const [loadError, setLoadError] = useState(false);
 
   const data = daysMap[selectedDate] ?? null;
+  const [copyMessage, setCopyMessage] = useState("");
+  useEffect(() => {
+    if (!copyMessage) return;
+    const timer = window.setTimeout(() => setCopyMessage(""), 2500);
+    return () => window.clearTimeout(timer);
+  }, [copyMessage]);
+
+  async function copyDaySchedule() {
+    if (!data) return;
+    const events = buildEventsForDay(data, showDeclined, showCompleted);
+    if (!events.length) {
+      setCopyMessage("Không có việc để copy");
+      return;
+    }
+
+    events.sort((a, b) =>
+      (a.startTime ?? "99:99").localeCompare(b.startTime ?? "99:99")
+    );
+    const lines = events.map(({ startTime, endTime, title, isCompleted, isPlanned }) => {
+      const time = [startTime, endTime].filter(Boolean).join("–");
+      const status = isPlanned ? "Dự kiến" : isCompleted ? "Đã hoàn thành" : "Chưa hoàn thành";
+      return [time, title, `[${status}]`].filter(Boolean).join(" ");
+    });
+    const date = selectedDate.split("-").reverse().join("/");
+    const copied = await copyTextToClipboard([`Lịch ngày ${date}`, ...lines].join("\n"));
+    setCopyMessage(copied ? `Đã copy lịch ${date}` : "Không thể copy lịch");
+  }
 
   const rangeInfo = useMemo(
     () => getDateRangeForView(selectedDate, granularity),
@@ -995,6 +1025,19 @@ export function DailyBoard({
           >
             <Import className="size-3.5" /> Nhập lịch AI
           </button>
+
+          <button
+            type="button"
+            disabled={!data}
+            title={`Copy lịch ngày ${selectedDate.split("-").reverse().join("/")}`}
+            onClick={copyDaySchedule}
+            className="ios-press inline-flex items-center gap-1.5 rounded-full border border-black/15 px-3 py-1.5 text-xs font-medium hover:bg-black/5 disabled:opacity-50 dark:border-white/25 dark:hover:bg-white/10"
+          >
+            <Copy className="size-3.5" /> Copy lịch 1 ngày
+          </button>
+          <span role="status" className="empty:hidden text-xs font-medium">
+            {copyMessage}
+          </span>
 
           {/* Segmented Toggle: Calendar vs Tasks */}
           <div className="inline-flex rounded-full border border-black/15 dark:border-white/25 overflow-hidden">

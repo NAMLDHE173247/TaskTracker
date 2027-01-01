@@ -137,7 +137,7 @@ function getVietnamNowMinutes(): number {
   return h * 60 + m;
 }
 
-function buildEventsForDay(
+export function buildEventsForDay(
   day: DailyDayPayload | undefined,
   showDeclined: boolean,
   showCompleted: boolean
