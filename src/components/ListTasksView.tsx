@@ -8,6 +8,8 @@ import { LoadingPanel } from "./LoadingPanel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  Blocks,
+  Bot,
   Check,
   ChevronDown,
   ChevronRight,
@@ -42,7 +44,6 @@ const NewTaskModal = dynamic(() => import("./NewTaskModal").then((m) => m.NewTas
 const ViewColumnsModal = dynamic(() => import("./ViewColumnsModal").then((m) => m.ViewColumnsModal), { loading: LoadingPanel });
 const CustomFieldModal = dynamic(() => import("./CustomFieldModal").then((m) => m.CustomFieldModal), { loading: LoadingPanel });
 const ImportWizardModal = dynamic(() => import("./ImportWizardModal").then((m) => m.ImportWizardModal), { loading: LoadingPanel });
-const AiUpdateModal = dynamic(() => import("./AiUpdateModal").then((m) => m.AiUpdateModal), { loading: LoadingPanel });
 const MediaTimelineView = dynamic(() => import("./MediaTimelineView").then((m) => m.MediaTimelineView), { loading: LoadingPanel });
 
 const BUILTIN_HEADERS: Record<string, string> = {
@@ -96,9 +97,6 @@ export function ListTasksView({
   const [showColumnsModal, setShowColumnsModal] = useState(false);
   const [showCustomFieldsModal, setShowCustomFieldsModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
-  const [aiUpdateMode, setAiUpdateMode] = useState<
-    "progress" | "structure" | null
-  >(null);
   const [loadingScopeKey, setLoadingScopeKey] = useState<string | null>(null);
   const [copiedScopeKey, setCopiedScopeKey] = useState<string | null>(null);
   const [progressReportModal, setProgressReportModal] = useState<{
@@ -698,6 +696,36 @@ export function ListTasksView({
               Đã copy
             </span>
           )}
+          {!isTimelineView && (
+            <>
+              <ActionTip
+                label="Cập nhật thành phần (AI)"
+                description="Mở luồng AI cập nhật Giai đoạn, Thuộc tính riêng, nội dung học & khung Checklist."
+              >
+                <button
+                  type="button"
+                  onClick={() => router.push(`/lists/${list._id}/ai-structure`)}
+                  className="ios-press flex h-8 items-center gap-1.5 rounded-xl border border-[#007aff]/20 bg-[#007aff]/10 px-3 text-xs font-semibold text-[#007aff] hover:bg-[#007aff]/18 whitespace-nowrap"
+                >
+                  <Blocks className="h-3.5 w-3.5" />
+                  Cập nhật thành phần
+                </button>
+              </ActionTip>
+              <ActionTip
+                label="Cập nhật tiến độ (AI)"
+                description="Mở luồng AI Copy Học tiếp, chọn phạm vi/checklist/buổi đã học và cập nhật tiến độ."
+              >
+                <button
+                  type="button"
+                  onClick={() => router.push(`/lists/${list._id}/ai-progress`)}
+                  className="ios-press flex h-8 items-center gap-1.5 rounded-xl border border-[#5856d6]/20 bg-[#5856d6]/10 px-3 text-xs font-semibold text-[#5856d6] hover:bg-[#5856d6]/18 whitespace-nowrap"
+                >
+                  <Bot className="h-3.5 w-3.5" />
+                  Cập nhật tiến độ
+                </button>
+              </ActionTip>
+            </>
+          )}
           <ActionTip
             label="Thêm Task mới"
             description="Tạo thủ công một nội dung học / task mới và chọn giai đoạn, trạng thái, checklist ban đầu."
@@ -725,8 +753,8 @@ export function ListTasksView({
             onPreviewProgress={() =>
               openProgressPreview("full", `${list.name} (Full tiến độ)`, {})
             }
-            onOpenAiStructure={() => setAiUpdateMode("structure")}
-            onOpenAiProgress={() => setAiUpdateMode("progress")}
+            onOpenAiStructure={() => router.push(`/lists/${list._id}/ai-structure`)}
+            onOpenAiProgress={() => router.push(`/lists/${list._id}/ai-progress`)}
             onOpenImport={() => setShowImportModal(true)}
             onToggleGroupInput={() => setShowGroupInput((v) => !v)}
             onOpenCustomFields={() => setShowCustomFieldsModal(true)}
@@ -1008,17 +1036,6 @@ export function ListTasksView({
           masteryLevels={masteryLevels}
           onClose={() => setShowNewTask(false)}
           onCreated={() => loadListData(true)}
-        />
-      )}
-
-      {aiUpdateMode !== null && (
-        <AiUpdateModal
-          listId={list._id}
-          initialMode={aiUpdateMode}
-          groups={groups}
-          tasks={tasks}
-          onClose={() => setAiUpdateMode(null)}
-          onApplied={() => loadListData(true)}
         />
       )}
 

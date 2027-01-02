@@ -2,15 +2,13 @@
 
 import { HelpTip } from "./HelpTip";
 
-import dynamic from "next/dynamic";
-import { LoadingPanel } from "./LoadingPanel";
-
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
   Archive,
   ArrowLeft,
+  Blocks,
   Bot,
   Check,
   Plus,
@@ -29,8 +27,6 @@ import type {
   WorkspaceDTO,
 } from "@/types/tracker";
 import { TaskLearningTimeline } from "./TaskLearningTimeline";
-
-const AiUpdateModal = dynamic(() => import("./AiUpdateModal").then((m) => m.AiUpdateModal), { loading: LoadingPanel });
 
 export function TaskDetailPageView({
   taskId,
@@ -71,7 +67,6 @@ export function TaskDetailPageView({
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [error, setError] = useState("");
-  const [showAiUpdate, setShowAiUpdate] = useState(false);
 
   const loadAll = useCallback(async () => {
     try {
@@ -228,14 +223,21 @@ export function TaskDetailPageView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowAiUpdate(true)}
-            className="ios-press flex items-center gap-1.5 rounded-xl bg-[#5856d6]/12 px-3.5 py-2 text-xs font-semibold text-[#5856d6] hover:bg-[#5856d6]/20"
+          <Link
+            href={`/lists/${task.listId}/ai-structure?taskId=${task._id}`}
+            className="ios-press flex items-center gap-1.5 rounded-xl bg-[#007aff]/12 px-3 py-2 text-xs font-semibold text-[#007aff] hover:bg-[#007aff]/20"
+          >
+            <Blocks className="h-4 w-4" />
+            Thành phần (AI)
+          </Link>
+
+          <Link
+            href={`/lists/${task.listId}/ai-progress?taskId=${task._id}`}
+            className="ios-press flex items-center gap-1.5 rounded-xl bg-[#5856d6]/12 px-3 py-2 text-xs font-semibold text-[#5856d6] hover:bg-[#5856d6]/20"
           >
             <Bot className="h-4 w-4" />
-            Cập nhật bằng AI
-          </button>
+            Tiến độ (AI)
+          </Link>
 
           <button
             type="button"
@@ -674,15 +676,6 @@ export function TaskDetailPageView({
           </div>
         </aside>
       </div>
-
-      {showAiUpdate && (
-        <AiUpdateModal
-          listId={task.listId}
-          taskId={task._id}
-          onClose={() => setShowAiUpdate(false)}
-          onApplied={loadAll}
-        />
-      )}
     </div>
   );
 }

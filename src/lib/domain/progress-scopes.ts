@@ -14,6 +14,7 @@ export interface DayInfo {
 
 export interface ProgressWeekScope {
   id: string;
+  key: string;
   label: string;
   groupIds: string[];
   groupNames: string[];
@@ -27,6 +28,17 @@ export interface ProgressDayScope {
   sublabel: string;
   taskIds: string[];
   taskCount: number;
+}
+
+export interface ChecklistScopeItem {
+  id: string;
+  taskId: string;
+  taskTitle: string;
+  groupId: string | null;
+  taskType: "main" | "daily";
+  title: string;
+  isCompleted: boolean;
+  tag: string | null;
 }
 
 export function extractWeekInfo(groupName: string): WeekInfo | null {
@@ -65,6 +77,11 @@ export function extractDayInfo(taskTitle: string): DayInfo | null {
   };
 }
 
+export function extractChecklistTag(title: string): string | null {
+  const m = title.trim().match(/^\[([^\]]+)\]/);
+  return m ? m[1].trim() : null;
+}
+
 function stripWeekPrefix(groupName: string): string {
   const stripped = groupName
     .replace(/^(?:tuần|tuan|week)\s*0*\d+\s*[-–:|/]*\s*/i, "")
@@ -96,10 +113,10 @@ export function buildProgressWeekScopes(
   for (const g of groups) {
     if (g.isArchived) continue;
     const gTasks = activeTasks.filter((t) => t.groupId === g._id);
-    if (gTasks.length === 0) continue;
 
     groupScopes.push({
       id: `group:${g._id}`,
+      key: g._id,
       label: g.name,
       groupIds: [g._id],
       groupNames: [g.name],
@@ -130,6 +147,7 @@ export function buildProgressWeekScopes(
     .sort((a, b) => a[1].number - b[1].number)
     .map(([key, item]) => ({
       id: `week:${key}`,
+      key,
       label: item.label,
       groupIds: item.groupIds,
       groupNames: item.groupNames,
@@ -199,35 +217,121 @@ export function buildProgressDayScopes(
     }));
 }
 
+export function buildChecklistScopeOptions(
+  tasks: TaskDTO[],
+  filter?: {
+    taskIds?: string[];
+    groupIds?: string[];
+    onlyIncomplete?: boolean;
+  }
+): ChecklistScopeItem[] {
+  const taskIdSet =
+    filter?.taskIds && filter.taskIds.length > 0
+      ? new Set(filter.taskIds)
+      : null;
+  const groupIdSet =
+    filter?.groupIds && filter.groupIds.length > 0
+      ? new Set(filter.groupIds)
+      : null;
+
+  const out: ChecklistScopeItem[] = [];
+  for (const t of tasks) {
+    if (t.isArchived) continue;
+    if (taskIdSet && !taskIdSet.has(t._id)) continue;
+    if (groupIdSet && (!t.groupId || !groupIdSet.has(t.groupId))) continue;
+    for (const ci of t.checklistItems ?? []) {
+      if (filter?.onlyIncomplete && ci.isCompleted) continue;
+      out.push({
+        id: ci._id,
+        taskId: t._id,
+        taskTitle: t.title,
+        groupId: t.groupId,
+        taskType: t.taskType,
+        title: ci.title,
+        isCompleted: ci.isCompleted,
+        tag: extractChecklistTag(ci.title),
+      });
+    }
+  }
+  return out;
+}
+
 export interface ProgressScopeFilter {
   taskId?: string;
   taskIds?: string[];
   groupIds?: string[];
+  checklistItemIds?: string[];
+  sessionIds?: string[];
+  targetSessionId?: string;
+  includeCompletedChecklist?: boolean;
+  includeGroups?: boolean;
+  includeChecklists?: boolean;
+  includeSessions?: boolean;
   scopeLabel?: string;
+}
+
+function splitCsvParam(raw: string | null): string[] | undefined {
+  if (!raw) return undefined;
+  const list = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return list.length > 0 ? Array.from(new Set(list)) : undefined;
 }
 
 export function parseProgressScopeParams(
   searchParams: URLSearchParams
 ): ProgressScopeFilter {
-  const taskId = searchParams.get("taskId") || undefined;
-  const rawTaskIds = searchParams.get("taskIds");
-  const rawGroupIds = searchParams.get("groupIds");
+  const taskId = searchParams.get("taskId")?.trim() || undefined;
+  const taskIds = splitCsvParam(searchParams.get("taskIds"));
+  const groupIds = splitCsvParam(searchParams.get("groupIds"));
+  const checklistItemIds = splitCsvParam(searchParams.get("checklistItemIds"));
+  const sessionIds = splitCsvParam(searchParams.get("sessionIds"));
+  const targetSessionId = searchParams.get("targetSessionId")?.trim() || undefined;
+  const rawIncludeCompleted = searchParams.get("includeCompletedChecklist");
+  const includeCompletedChecklist =
+    rawIncludeCompleted === "false" ? false : true;
+  const includeGroups = searchParams.get("includeGroups") === "false" ? false : true;
+  const includeChecklists =
+    searchParams.get("includeChecklists") === "false" ? false : true;
+  const includeSessions =
+    searchParams.get("includeSessions") === "false" ? false : true;
   const scopeLabel =
-    searchParams.get("scopeLabel")?.trim().slice(0, 120) || undefined;
+    searchParams.get("scopeLabel")?.trim().slice(0, 160) || undefined;
 
-  const taskIds = rawTaskIds
-    ? rawTaskIds
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : undefined;
-  const groupIds = rawGroupIds
-    ? rawGroupIds
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : undefined;
-
-  return { taskId, taskIds, groupIds, scopeLabel };
+  return {
+    taskId,
+    taskIds,
+    groupIds,
+    checklistItemIds,
+    sessionIds,
+    targetSessionId,
+    includeCompletedChecklist,
+    includeGroups,
+    includeChecklists,
+    includeSessions,
+    scopeLabel,
+  };
 }
 
+export function serializeProgressScopeFilter(
+  filter: ProgressScopeFilter
+): URLSearchParams {
+  const qs = new URLSearchParams();
+  if (filter.taskId) qs.set("taskId", filter.taskId);
+  if (filter.taskIds?.length) qs.set("taskIds", filter.taskIds.join(","));
+  if (filter.groupIds?.length) qs.set("groupIds", filter.groupIds.join(","));
+  if (filter.checklistItemIds?.length) {
+    qs.set("checklistItemIds", filter.checklistItemIds.join(","));
+  }
+  if (filter.sessionIds?.length) qs.set("sessionIds", filter.sessionIds.join(","));
+  if (filter.targetSessionId) qs.set("targetSessionId", filter.targetSessionId);
+  if (filter.includeCompletedChecklist === false) {
+    qs.set("includeCompletedChecklist", "false");
+  }
+  if (filter.includeGroups === false) qs.set("includeGroups", "false");
+  if (filter.includeChecklists === false) qs.set("includeChecklists", "false");
+  if (filter.includeSessions === false) qs.set("includeSessions", "false");
+  if (filter.scopeLabel) qs.set("scopeLabel", filter.scopeLabel);
+  return qs;
+}

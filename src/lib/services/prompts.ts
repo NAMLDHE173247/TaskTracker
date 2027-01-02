@@ -8,9 +8,56 @@ import {
   LEGACY_END_PROMPT_MARKER,
   LEGACY_START_PROMPT_MARKER,
   LEGACY_SYSTEM_PROMPT_MARKER,
+  V2_END_PROMPT_MARKER,
+  V2_START_PROMPT_END_MARKER,
+  V2_SYSTEM_PROMPT_END_MARKER,
 } from "@/lib/domain/default-prompts";
 import { isValidObjectId } from "@/lib/domain/validation";
 import { BadRequestError, NotFoundError } from "@/lib/services/errors";
+
+const DEFAULT_DESCRIPTION =
+  "Bộ prompt chuẩn C# & Unity: Học tiếp (không /end) và Cập nhật tiến độ bằng JSON (kind: progress).";
+
+export function detectLegacyEndInTemplate(tpl: {
+  systemPrompt?: string | null;
+  startSessionPrompt?: string | null;
+  endSessionPrompt?: string | null;
+}): boolean {
+  const sys = tpl.systemPrompt ?? "";
+  const start = tpl.startSessionPrompt ?? "";
+  const end = tpl.endSessionPrompt ?? "";
+  const hasEndCmd = (s: string) =>
+    /\/end\b/i.test(s) || /KẾT THÚC BUỔI/i.test(s);
+  if (hasEndCmd(sys) || hasEndCmd(start) || hasEndCmd(end)) return true;
+  if (end.trim() && !/"kind"\s*:\s*"progress"/.test(end)) return true;
+  return false;
+}
+
+function isUntouchedV1Default(tpl: {
+  systemPrompt: string;
+  startSessionPrompt: string;
+  endSessionPrompt: string;
+}): boolean {
+  return (
+    tpl.systemPrompt.startsWith(LEGACY_SYSTEM_PROMPT_MARKER) &&
+    tpl.startSessionPrompt.startsWith(LEGACY_START_PROMPT_MARKER) &&
+    tpl.endSessionPrompt.startsWith(LEGACY_END_PROMPT_MARKER)
+  );
+}
+
+function isUntouchedV2Default(tpl: {
+  systemPrompt: string;
+  startSessionPrompt: string;
+  endSessionPrompt: string;
+}): boolean {
+  return (
+    tpl.systemPrompt.includes(V2_SYSTEM_PROMPT_END_MARKER) &&
+    tpl.systemPrompt.includes("Bạn là mentor C#/Unity nghiêm khắc nhưng công bằng.") &&
+    tpl.startSessionPrompt.includes(V2_START_PROMPT_END_MARKER) &&
+    tpl.endSessionPrompt.startsWith(V2_END_PROMPT_MARKER) &&
+    !tpl.endSessionPrompt.includes('"kind": "progress"')
+  );
+}
 
 async function ensureDefaultTemplateIfEmpty() {
   const existing = await PromptTemplate.findOne({
@@ -28,8 +75,7 @@ async function ensureDefaultTemplateIfEmpty() {
             name: "C# / Unity Mentor",
             slug: "csharp-unity-mentor",
             domain: "programming",
-            description:
-              "Bộ prompt mới cho C# & Unity: Học tiếp 1 lần dán, Kết thúc buổi dự phòng (/end) và xuất JSON đồng bộ.",
+            description: DEFAULT_DESCRIPTION,
             systemPrompt: DEFAULT_CSHARP_UNITY_SYSTEM_PROMPT,
             startSessionPrompt: DEFAULT_CSHARP_UNITY_START_PROMPT,
             endSessionPrompt: DEFAULT_CSHARP_UNITY_END_PROMPT,
@@ -43,17 +89,11 @@ async function ensureDefaultTemplateIfEmpty() {
     return;
   }
 
-  // Auto-upgrade untouched legacy default record
-  const isUntouchedLegacy =
-    existing.systemPrompt.startsWith(LEGACY_SYSTEM_PROMPT_MARKER) &&
-    existing.startSessionPrompt.startsWith(LEGACY_START_PROMPT_MARKER) &&
-    existing.endSessionPrompt.startsWith(LEGACY_END_PROMPT_MARKER);
-
-  if (isUntouchedLegacy) {
+  // Only auto-upgrade untouched default records (v1 or v2). Never overwrite user-edited templates.
+  if (isUntouchedV1Default(existing) || isUntouchedV2Default(existing)) {
     await PromptTemplate.findByIdAndUpdate(existing._id, {
       $set: {
-        description:
-          "Bộ prompt mới cho C# & Unity: Học tiếp 1 lần dán, Kết thúc buổi dự phòng (/end) và xuất JSON đồng bộ.",
+        description: DEFAULT_DESCRIPTION,
         systemPrompt: DEFAULT_CSHARP_UNITY_SYSTEM_PROMPT,
         startSessionPrompt: DEFAULT_CSHARP_UNITY_START_PROMPT,
         endSessionPrompt: DEFAULT_CSHARP_UNITY_END_PROMPT,
@@ -71,6 +111,7 @@ export async function resetPromptTemplateToDefault(id: string) {
     id,
     {
       $set: {
+        description: DEFAULT_DESCRIPTION,
         systemPrompt: DEFAULT_CSHARP_UNITY_SYSTEM_PROMPT,
         startSessionPrompt: DEFAULT_CSHARP_UNITY_START_PROMPT,
         endSessionPrompt: DEFAULT_CSHARP_UNITY_END_PROMPT,

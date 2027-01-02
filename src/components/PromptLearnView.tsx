@@ -6,7 +6,9 @@ import dynamic from "next/dynamic";
 import { LoadingPanel } from "./LoadingPanel";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
+  AlertTriangle,
   Bot,
   Check,
   Copy,
@@ -22,7 +24,22 @@ import {
 import type { ListDTO, TaskDTO, WorkspaceDTO } from "@/types/tracker";
 import { DEFAULT_STEP3_TSV } from "@/lib/domain/default-prompts";
 
-const AiUpdateModal = dynamic(() => import("./AiUpdateModal").then((m) => m.AiUpdateModal), { loading: LoadingPanel });
+const AiProgressUpdateModal = dynamic(() => import("./AiProgressUpdateModal").then((m) => m.AiProgressUpdateModal), { loading: LoadingPanel });
+
+function hasLegacyEndInTemplate(tpl: {
+  systemPrompt?: string;
+  startSessionPrompt?: string;
+  endSessionPrompt?: string;
+} | null): boolean {
+  if (!tpl) return false;
+  const sys = tpl.systemPrompt ?? "";
+  const start = tpl.startSessionPrompt ?? "";
+  const end = tpl.endSessionPrompt ?? "";
+  const hasEnd = (s: string) => /\/end\b/i.test(s) || /KẾT THÚC BUỔI/i.test(s);
+  if (hasEnd(sys) || hasEnd(start) || hasEnd(end)) return true;
+  if (end.trim() && !/"kind"\s*:\s*"progress"/.test(end)) return true;
+  return false;
+}
 
 interface PromptTemplateDTO {
   _id: string;
@@ -137,7 +154,7 @@ export function PromptLearnView({
     const [tRes, sumRes, aiRes] = await Promise.all([
       fetch(`/api/tasks?listId=${listId}&taskType=main&compact=true`),
       fetch(`/api/export/summary?listId=${listId}`),
-      fetch(`/api/ai-update/prompt?listId=${listId}`),
+      fetch(`/api/ai-progress/prompt?listId=${listId}`),
     ]);
     if (tRes.ok) {
       const td = await tRes.json();
@@ -149,13 +166,7 @@ export function PromptLearnView({
     }
     if (aiRes.ok) {
       const ad = await aiRes.json();
-      const rawPrompt = (ad.prompt || "") as string;
-      const jsonIdx = rawPrompt.indexOf("=== CẤU TRÚC JSON");
-      setJsonPromptBlock(
-        jsonIdx !== -1
-          ? rawPrompt.slice(jsonIdx).replace(/\nBây giờ hãy đọc[\s\S]*$/, "")
-          : rawPrompt
-      );
+      setJsonPromptBlock((ad.progressUpdatePrompt || "") as string);
     }
   }, []);
 
@@ -178,13 +189,17 @@ export function PromptLearnView({
   }, [draftStart, studyDate, defaultDdMm, minutes, studyMode, topic, progressMarkdown]);
 
   const renderedEndPrompt = useMemo(() => {
+    if (step3Format === "json" && jsonPromptBlock.trim()) {
+      return jsonPromptBlock;
+    }
     const base = draftEnd || "";
-    const step3Text =
-      step3Format === "json"
-        ? `Xuất DUY NHẤT 1 khối JSON hợp lệ để tôi dán vào TaskTracker tự động cập nhật (giữ nguyên taskId/taskTitle, thêm commitMessage và auditNotes vào "session"):\n\n${jsonPromptBlock}`
-        : DEFAULT_STEP3_TSV;
-    return base.replaceAll("{{STEP3_FORMAT}}", step3Text);
+    return base.replaceAll("{{STEP3_FORMAT}}", DEFAULT_STEP3_TSV);
   }, [draftEnd, step3Format, jsonPromptBlock]);
+
+  const templateHasLegacyEnd = useMemo(
+    () => hasLegacyEndInTemplate(currentTemplate),
+    [currentTemplate]
+  );
 
   async function copyText(key: string, text: string) {
     await navigator.clipboard.writeText(text);
@@ -281,14 +296,13 @@ export function PromptLearnView({
 
         <div className="flex flex-wrap items-center gap-2">
           {selectedListId && (
-            <button
-              type="button"
-              onClick={() => setShowAiUpdate(true)}
+            <Link
+              href={`/lists/${selectedListId}/ai-progress`}
               className="ios-press flex items-center gap-1.5 rounded-xl bg-[#5856d6]/12 px-3.5 py-2 text-xs font-semibold text-[#5856d6] hover:bg-[#5856d6]/20"
             >
               <Bot className="h-4 w-4" />
-              Dán JSON kết thúc buổi để cập nhật
-            </button>
+              Dán JSON cập nhật tiến độ
+            </Link>
           )}
           <button
             type="button"
@@ -632,8 +646,14 @@ export function PromptLearnView({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-[#1d1d1f]">
-                2. Prompt Kết thúc buổi học
+                2. Prompt cập nhật tiến độ
               </h2>
+              {templateHasLegacyEnd && (
+                <p className="mt-1 flex items-center gap-1.5 rounded-lg bg-[#ff9500]/12 px-2.5 py-1 text-[11px] text-[#9a5700]">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  Mẫu prompt đã tùy chỉnh này còn chứa /end hoặc thiếu kind: &quot;progress&quot;. Bấm &quot;Đặt lại mặc định&quot; nếu muốn dùng mẫu chuẩn mới.
+                </p>
+              )}
               <p className="text-[11px] text-[#6e6e73]">
                 Chọn kiểu xuất Step 3: JSON (cập nhật thẳng app) hoặc Tab/TSV
               </p>
@@ -781,7 +801,7 @@ export function PromptLearnView({
       )}
 
       {showAiUpdate && selectedListId && (
-        <AiUpdateModal
+        <AiProgressUpdateModal
           listId={selectedListId}
           onClose={() => setShowAiUpdate(false)}
           onApplied={() => loadListContext(selectedListId)}
